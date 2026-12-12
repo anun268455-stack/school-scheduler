@@ -1209,7 +1209,7 @@ function TeacherSelect(props: {
   const extra = value !== null && (!kit.teachersReady || kit.teacherKind(value) !== "active");
   return (
     <div className={`picker relative flex min-h-[38px] w-full items-center rounded-lg border py-1.5 pl-3 pr-8 leading-6 ${
-      props.draft ? "border-brand bg-brand-soft" : "border-line bg-surface"} ${props.disabled ? "opacity-50" : ""}`}>
+      props.draft ? "border-brand bg-brand-soft" : "border-field bg-surface"} ${props.disabled ? "opacity-50" : ""}`}>
       <span aria-hidden className={`min-w-0 break-words ${value === null ? "text-muted" : "text-ink"}`}
         data-testid={props.testId ? `${props.testId}-name` : undefined}>
         {value === null ? props.empty : teacherText(value, kit)}

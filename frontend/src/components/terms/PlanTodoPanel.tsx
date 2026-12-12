@@ -20,9 +20,11 @@ interface Props {
   onReload: () => void;
   loading: boolean;
   error: string | null;
+  /** ป้ายของเทอมที่กำลังเปิดดู (เทอมที่ปิด) — รายการนี้เป็นของภาคเรียนที่เปิดอยู่เสมอ ไม่ใช่เทอมนั้น */
+  viewingLabel?: string;
 }
 
-export const PlanTodoPanel = React.forwardRef<HTMLDivElement, Props>(({ todos, onChanged, onReload, loading, error }, ref) => {
+export const PlanTodoPanel = React.forwardRef<HTMLDivElement, Props>(({ todos, onChanged, onReload, loading, error, viewingLabel }, ref) => {
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const sum = todoSummary(todos);
@@ -80,6 +82,11 @@ export const PlanTodoPanel = React.forwardRef<HTMLDivElement, Props>(({ todos, o
           {loading ? "กำลังโหลด…" : "↻ ตรวจสถานะใหม่"}
         </button>
       </div>
+      {viewingLabel && (
+        <p className="mx-3 mt-2 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900" data-testid="todo-viewing-note">
+          รายการงานนี้เป็นของภาคเรียนที่เปิดอยู่ ไม่ใช่เทอม {viewingLabel} ที่กำลังเปิดดูอยู่
+        </p>
+      )}
       <p className="px-3 pt-1.5 text-[11px] text-gray-500">
         มาจากการอัปเดตแผนจากรอบอัตรากำลัง (คาบที่ลงไว้ไม่ถูกแตะ) · สถานะคิดจากแผนเทียบคาบที่ลงไว้ตอนนี้ — แก้ในหน้าจัดคาบแล้วข้อจะเป็น
         “เรียบร้อย” เอง · ข้อคาบเสรี/กิจกรรม กด “ทำแล้ว” เมื่อแก้เสร็จ

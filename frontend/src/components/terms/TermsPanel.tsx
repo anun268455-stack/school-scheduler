@@ -389,6 +389,7 @@ export const TermsPanel: React.FC<Props> = ({ onNav }) => {
           <PlanTodoPanel
             ref={todosRef}
             todos={todos}
+            viewingLabel={viewing?.label}
             loading={todoState.loading}
             error={todoState.error}
             onReload={() => void loadTodos()}
