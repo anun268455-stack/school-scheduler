@@ -827,6 +827,14 @@ def test_running_unsaved_term_is_a_reason_in_the_list_preview_and_post():
         assert mock_api._term_running_reasons(_terms_view(db), 2569, 2) == []
 
 
+def test_running_reasons_while_the_database_is_not_loaded_is_one_thai_reason():
+    # ตอนข้อมูลยังโหลดไม่เสร็จ หน่วยความจำคือข้อมูลตั้งต้น — ไม่เทียบกับมัน (แม้ตามข้อมูลนั้นจะมีเหตุอื่น หรือไม่มีเหตุเลย)
+    with _patched(_db_write_blocked=lambda: True):
+        for existing in ([], [{"status": "active", "year": 2569, "semester": 2}]):
+            got = mock_api._term_running_reasons(existing, 2569, 2)
+            assert len(got) == 1 and _thai(got[0]) and "โหลดข้อมูลของโรงเรียนไม่สำเร็จ" in got[0] and "โหลดหน้านี้ใหม่" in got[0], got
+
+
 def test_active_term_changed_meanwhile_is_409():
     # อ่านแถว active ก่อนเปิดธุรกรรม (เหมือนปุ่มเดิม) แล้วอีกคำขอสร้างเทอมไปก่อน → ตรวจซ้ำในธุรกรรม ไม่ทับแถวของอีกฝั่ง
     with _world() as rec:

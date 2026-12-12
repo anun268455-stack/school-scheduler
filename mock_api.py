@@ -15520,6 +15520,32 @@ def _wl_refuse_no_department(round_status: str | None, year: int, semester: int,
                                  "และไม่มีใครกรอก")
 
 
+def _wl_move_effects(cur, rs: str | None, year: int, semester: int, old_dept: Any, new_dept: Any,
+                     table: str, key_col: str, key_id: int, what: str) -> str:
+    """บรรทัด/ตัวเลือกย้ายกลุ่มสาระระหว่างรอบเปิดให้กรอก: คำยืนยันของกลุ่มเดิมไม่ใช่คำยืนยันของกลุ่มใหม่ — ถอดยืนยันแถว/ครูของมัน
+    (ครูยังอยู่ที่เดิม) และถ้ากลุ่มใหม่ส่งหรือผ่านการตรวจไปแล้ว ให้กลับเป็นกำลังกรอก ไม่อย่างนั้นของใหม่ที่ไม่มีใครยืนยันโผล่ในกลุ่มที่ปิดงานแล้ว
+    คืนข้อความต่อท้ายบันทึก ("" = ไม่เกิดอะไร) · ทำเฉพาะรอบ filling และกลุ่มเปลี่ยนจริง (ฟอร์มส่งกลุ่มเดิมมาซ้ำ = ไม่แตะอะไร)
+    ลำดับล็อก: แถวรอบ (ล็อกแล้วใน _wl_refuse_locked) → สถานะกลุ่ม → แถว ตามคอมเมนต์ "ลำดับล็อกของทุกการเขียน" · table/key_col มาจากโค้ดเท่านั้น"""
+    if rs != "filling" or new_dept is None or new_dept == old_dept:
+        return ""
+    cur.execute("SELECT id FROM wl_rounds WHERE year = %s AND semester = %s AND status = 'filling'", (year, semester))
+    rnd = cur.fetchone()
+    if rnd is None:
+        return ""
+    cur.execute("UPDATE wl_dept_status SET status = 'filling' WHERE round_id = %s AND department_id = %s "
+                "AND status IN ('submitted','approved')", (rnd[0], new_dept))
+    reopened = bool(cur.rowcount)
+    cur.execute(f"UPDATE {table} SET confirmed = false WHERE {key_col} = %s AND confirmed", (key_id,))
+    n = cur.rowcount or 0
+    dept = _wl_dept_text(new_dept)
+    out = ""
+    if n:
+        out += f" · ยกเลิกการยืนยัน {n:,} {what}ที่ย้ายไป{dept}"
+    if reopened:
+        out += f" · {dept} กลับเป็นกำลังกรอก"
+    return out
+
+
 def _wl_term_has_curriculum(cur, year: int, semester: int) -> bool:
     for table in ("wl_curricula", "wl_term_sets"):
         cur.execute(f"SELECT id FROM {table} WHERE year = %s AND semester = %s LIMIT 1", (year, semester))
@@ -15950,7 +15976,7 @@ def wl_curricula_seed(request: Request, body: Any = Body(None)) -> dict[str, Any
         if from_term == (year, semester):
             raise HTTPException(400, "คัดลอกหลักสูตรจากภาคเรียนเดียวกันไม่ได้ เลือกภาคเรียนต้นทางอื่น")
         label = term_label(year, semester)
-        _wl_refuse_locked(cur, year, semester)
+        rs = _wl_refuse_locked(cur, year, semester)
         taken = (f"ภาคเรียน {label} มีหลักสูตรอยู่แล้ว ตั้งต้นซ้ำไม่ได้ (จะได้หลักสูตรซ้ำสองชุด) "
                  "ให้แก้หลักสูตรที่มีอยู่ หรือลบออกให้หมดก่อน")
         if _wl_term_has_curriculum(cur, year, semester):
@@ -15977,6 +16003,14 @@ def wl_curricula_seed(request: Request, body: Any = Body(None)) -> dict[str, Any
                 raise HTTPException(404, f"ภาคเรียน {term_label(*from_term)} ยังไม่มีหลักสูตรให้คัดลอก")
             plan = _wl_plan_from_view(view)
             what = f"โดยคัดลอกจากภาคเรียน {term_label(*from_term)}"
+        if rs == "filling":
+            nodept = (sum(1 for c in plan["curricula"] for ln in c["lines"] if ln.get("department_id") is None)
+                      + sum(1 for st in plan["sets"] for o in st["options"] if o.get("department_id") is None))
+            if nodept:
+                raise HTTPException(409, f"รอบอัตรากำลังภาคเรียน {label} เปิดให้กลุ่มสาระกรอกอยู่ แต่หลักสูตรที่จะตั้งต้นมี"
+                                         f"บรรทัด/ตัวเลือกที่ไม่มีกลุ่มสาระ {nodept:,} รายการ — ถ้าไม่มีกลุ่มสาระ แถวของมันจะไม่มี"
+                                         "หัวหน้ากลุ่มสาระคนไหนเห็นและไม่มีใครกรอก ให้ระบุกลุ่มสาระให้ครบก่อน "
+                                         "(ตั้งต้นก่อนเปิดรอบให้กรอก หรือแก้ทะเบียนวิชา)")
         # สองคำขอตั้งต้นพร้อมกันผ่านด่านข้างบนได้ทั้งคู่ ฝั่งที่ช้ากว่าชน UNIQUE ของชื่อหลักสูตร/ห้อง → 409 เดียวกัน
         counts = _wl_unique_or_409(lambda: _wl_insert_plan(cur, year, semester, plan), taken)
         synced = _wl_after_curriculum_change(cur, year, semester, False)
@@ -16182,11 +16216,13 @@ def wl_curriculum_lines_update(line_id: int, request: Request, force: str | None
         if "department_id" in vals:     # ตั้งว่างเอง หรือผูกรหัสใหม่กับวิชาในทะเบียนที่ไม่มีกลุ่มสาระ
             _wl_refuse_no_department(rs, c["year"], c["semester"], vals["department_id"], "บรรทัดหลักสูตร")
         row = _wl_update_row(cur, "wl_curriculum_lines", _WL_LINE_COLS, line_id, vals) if vals else old
+        moved = _wl_move_effects(cur, rs, c["year"], c["semester"], old["department_id"], vals.get("department_id"),
+                                 "wl_rows", "line_id", line_id, "แถว")
         synced = _wl_after_curriculum_change(cur, c["year"], c["semester"], fo)
         changes = _wl_changes(old, row, _WL_LINE_DIFF)
         _wl_log(cur, c["year"], c["semester"], sess, "line.update",
                 f"แก้ {_wl_subject_label(old)} ในหลักสูตร {c['name']}: {' · '.join(changes) or 'ไม่มีค่าที่เปลี่ยน'}"
-                + _wl_sync_note(synced))
+                + moved + _wl_sync_note(synced))
         return _wl_line_out(row)
 
 
@@ -16391,11 +16427,13 @@ def wl_term_set_options_update(option_id: int, request: Request, body: Any = Bod
                 raise HTTPException(409, f"วิชา {code} เป็นตัวเลือกของชุด {s['name']} อยู่แล้ว "
                                          "(ครูหลายคนของวิชาเดียวใส่ได้ตอนกรอกรอบ)")
         row = _wl_update_row(cur, "wl_term_set_options", _WL_OPTION_COLS, option_id, vals) if vals else old
+        moved = _wl_move_effects(cur, rs, s["year"], s["semester"], old["department_id"], vals.get("department_id"),
+                                 "wl_option_teachers", "option_id", option_id, "ครู")
         synced = _wl_after_curriculum_change(cur, s["year"], s["semester"], False)
         changes = _wl_changes(old, row, _WL_OPTION_DIFF)
         _wl_log(cur, s["year"], s["semester"], sess, "option.update",
                 f"แก้ตัวเลือก {_wl_subject_label(old)} ใน{WL_SET_KIND_TEXT.get(s['kind'], 'ชุด')} {s['name']}: "
-                f"{' · '.join(changes) or 'ไม่มีค่าที่เปลี่ยน'}" + _wl_sync_note(synced))
+                f"{' · '.join(changes) or 'ไม่มีค่าที่เปลี่ยน'}" + moved + _wl_sync_note(synced))
         return row
 
 
@@ -16505,7 +16543,7 @@ def wl_prefill(proposal: dict[str, Any], line_keys: list[dict[str, Any]], option
         if k.get("sched_subject_id") is None:
             continue
         found: list[dict[str, Any]] = []
-        for s in _wl_prefill_sets(k, proposal.get("sets") or []):
+        for s in _wl_prefill_sets(k, proposal.get("sets") or [], option_keys):
             for o in s.get("options") or []:
                 tid = o.get("teacher_id")
                 if tid is None or sched_of.get(o.get("subject_id")) != k["sched_subject_id"]:
@@ -16520,13 +16558,17 @@ def wl_prefill(proposal: dict[str, Any], line_keys: list[dict[str, Any]], option
     return {"rows": rows, "options": options}
 
 
-def _wl_prefill_sets(key: dict[str, Any], sets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _wl_prefill_sets(key: dict[str, Any], sets: list[dict[str, Any]],
+                     siblings: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """ชุดของผลแปลง (pool/ชุดรายห้อง/กิจกรรมของโปรแกรม) ที่ตัวเลือกของรอบรับครูเทอมก่อน (คำตัดสิน T3+ · ฟังก์ชันล้วน)
 
     1. ชนิดเดียวกัน (key ไม่มี kind = ไม่ดูชนิด) และห้องตรงกันพอดี (ไม่สนลำดับ) — ชุดในหลักสูตรตั้งต้นมาจาก pool ทีละชุด
        (wl_curricula_from_proposal) ห้องจึงตรงกับ pool ของมันเอง
     2. ยังเหลือหลายชุด (pool สองชุดห้องเดียวกัน) → ชื่อเดียวกัน (หลักสูตรคัดลอกชื่อ pool มา) · ชื่อไม่ตรงชุดไหนเลย (admin เปลี่ยนชื่อ)
        → ทุกชุดที่ห้องตรง
+       · ถ้าส่ง siblings (option key ทุกตัวของรอบ) มาด้วย: ชุดของรอบในถังเดียวกัน (ชนิด+ห้องตรงกัน) ที่ชื่อไม่ตรงชุดใดของโปรแกรมเหลือชื่อเดียว
+       (key นี้) และชุดของโปรแกรมที่ชื่อไม่ตรงชื่อชุดของรอบใดเลยเหลือชุดเดียว → ชุดนั้นชุดเดียว (แบบ plan_diff._match_sets "เหลือฝั่งละหนึ่ง")
+       ไม่อย่างนั้น pool สองชุดห้องเดียวกันที่ชุดหนึ่งถูกเปลี่ยนชื่อ ได้ครูของทั้งสอง pool
     3. ไม่มีชุดชนิดเดียวกันที่ห้องตรง (admin แก้ห้องของชุดหลังตั้งต้น) → ทุกชุดที่ห้องซ้อนกันอย่างน้อยหนึ่งห้อง (กฎเดิมของขั้นที่ 2)
     เหตุ: กฎเดิม (ข้อ 3 อย่างเดียว) ให้ตัวเลือกได้ครูของทุก pool ที่ห้องซ้อนกันและเปิดวิชาเดียวกัน — pool สองชุดที่ห้องซ้อนกันคนละครู
     จึงได้ครูของกันและกัน แล้วทาง ก. เขียนครูที่รวมแล้วลง pool ของเทอมใหม่ และหน้าเทียบของทาง ข. ขึ้นข้อชุดเท็จ (S5)"""
@@ -16534,7 +16576,18 @@ def _wl_prefill_sets(key: dict[str, Any], sets: list[dict[str, Any]]) -> list[di
     kind, name = key.get("kind"), key.get("name")
     exact = [s for s in sets if set(s.get("group_ids") or []) == rooms and (kind is None or s.get("kind") == kind)]
     if len(exact) > 1 and name is not None:
-        exact = [s for s in exact if s.get("name") == name] or exact
+        named = [s for s in exact if s.get("name") == name]
+        if named:
+            exact = named
+        elif siblings is not None:
+            same = [k for k in siblings if set(k.get("group_ids") or []) == rooms
+                    and (kind is None or k.get("kind") in (None, kind))]
+            plan_names = {s.get("name") for s in exact}
+            round_names = {k.get("name") for k in same if k.get("name") is not None}
+            round_left = round_names - plan_names
+            plan_left = [s for s in exact if s.get("name") not in round_names]
+            if round_left == {name} and len(plan_left) == 1:
+                exact = plan_left
     if exact:
         return exact
     return [s for s in sets if rooms & set(s.get("group_ids") or [])]
@@ -18237,7 +18290,11 @@ def _term_running_reasons(existing: list[dict[str, Any]], year: int, semester: i
     รอบของภาคเรียนนั้นเอง = สร้างเทอมเดียวกันซ้ำ → เหตุในรูป "มีเทอม … อยู่แล้ว" ของ _term_exists_reasons (บอกว่าเป็นเทอมที่กำลังใช้อยู่ —
     ไม่มีอะไรให้ปลดล็อก) · บอกไม่ได้ว่าตารางเป็นของเทอมไหน หรือปี/ภาคนั้นมีแถวเก็บไว้แล้ว = ปุ่มปฏิเสธทุกรอบ → ข้อความของ
     _archive_target_or_refuse ตรงตัว · มีแถว active (ปุ่มปิดแถวนั้น) หรือไม่มีคาบ (ไม่มีอะไรต้องเก็บ) = ไม่มีเหตุ
-    existing = แถวของ app_terms (มี year semester status) · ไม่แก้อะไร"""
+    existing = แถวของ app_terms (มี year semester status) · ไม่แก้อะไร
+    ตอนที่ _db_write_blocked() เป็นจริง สิ่งที่อยู่ในหน่วยความจำคือข้อมูลตั้งต้นที่มากับโค้ด เทียบกับมันไม่ได้ → เหตุเดียวว่าข้อมูลยังไม่โหลด"""
+    if _db_write_blocked():
+        return ["เซิร์ฟเวอร์ยังโหลดข้อมูลของโรงเรียนไม่สำเร็จ จึงยังตรวจที่เก็บตารางที่ลงไว้ไม่ได้ "
+                "(ข้อมูลในหน่วยความจำตอนนี้เป็นข้อมูลตั้งต้นที่มากับโปรแกรม) รอสักครู่แล้วโหลดหน้านี้ใหม่ หรือแจ้งผู้ดูแลระบบ"]
     if any(t.get("status") == "active" for t in existing) or _nothing_a_term_change_would_destroy():
         return []
     archive = running_term_identity(CURRENT_TERM, SCHOOL_CONFIG)

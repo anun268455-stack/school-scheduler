@@ -191,11 +191,17 @@ class FakeCur:
         for c in (text.split(" AND ") if text else []):
             c = c.strip()
             m = (re.fullmatch(r"(\w+) = ANY\(%s\)", c) or re.fullmatch(r"(\w+) (=|<>) %s", c)
-                 or re.fullmatch(r"(\w+) = '([^']*)'", c) or re.fullmatch(r"(\w+) IS (NOT )?NULL", c))
+                 or re.fullmatch(r"(\w+) = '([^']*)'", c) or re.fullmatch(r"(\w+) IS (NOT )?NULL", c)
+                 or re.fullmatch(r"(\w+) IN \(('[^']*'(?:,\s*'[^']*')*)\)", c) or re.fullmatch(r"(\w+)", c))
             assert m, f"ฐานข้อมูลปลอมไม่รู้จักเงื่อนไข: {c}"
             k = m.group(1)
             assert k in cols, f"ตาราง {table} ไม่มีคอลัมน์ {k}"
-            if "ANY" in c:
+            if re.fullmatch(r"\w+", c):         # คอลัมน์ boolean เดี่ยว ๆ (WHERE confirmed)
+                conds.append(lambda r, k=k: r[k] is True)
+            elif " IN (" in c:
+                v = re.findall(r"'([^']*)'", m.group(2))
+                conds.append(lambda r, k=k, v=v: r[k] in v)
+            elif "ANY" in c:
                 v = list(params.pop(0))
                 conds.append(lambda r, k=k, v=v: r[k] in v)
             elif "%s" in c:
@@ -331,13 +337,15 @@ class FakeCur:
                 parts.append(sets[start:i])
                 start = i + 1
         for part in parts + [sets[start:]]:
-            mm = re.fullmatch(r"(\w+) = (%s::jsonb|%s|now\(\)|'[^']*'|coalesce\((\w+), now\(\)\))", part.strip())
+            mm = re.fullmatch(r"(\w+) = (%s::jsonb|%s|now\(\)|false|true|'[^']*'|coalesce\((\w+), now\(\)\))", part.strip())
             assert mm and mm.group(1) in self.db.schema[table]["cols"], part
             col, val = mm.group(1), mm.group(2)
             if val == "%s":
                 assign[col] = params.pop(0)
             elif val == "%s::jsonb":
                 assign[col] = json.loads(params.pop(0))
+            elif val in ("false", "true"):
+                assign[col] = val == "true"
             elif val == "now()":
                 assign[col] = now
             elif val.startswith("'"):
@@ -1203,6 +1211,132 @@ def test_seed_refuses_when_write_blocked():
                     {"year": 2569, "semester": 2, "source": "copy", "from_year": 2569, "from_semester": 1})
     assert out["counts"]["curricula"] == 1
 
+
+# ── ย้ายกลุ่มสาระระหว่างรอบเปิด · ตั้งต้นระหว่างรอบเปิด ─────────────────────────────
+def _filled_round(db, t, status="filling", dept_status=None):
+    """รอบ 2569/2 ที่มีแถวยืนยันแล้วทุกห้องของบรรทัดแรก (ม.1/1-6) + ครูของตัวเลือกที่ยืนยันแล้ว · กลุ่ม 1-3 มีสถานะ"""
+    rnd = db.add("wl_rounds", year=2569, semester=2, label="2/2569", status=status)
+    for g in (1, 2, 3, 4, 5, 6):
+        for ln in t["lines"]:
+            db.add("wl_rows", round_id=rnd["id"], line_id=ln["id"], group_id=g, confirmed=(g != 6 or ln is not t["lines"][0]))
+    db.add("wl_option_teachers", round_id=rnd["id"], option_id=t["option"]["id"], room_id=None, confirmed=True)
+    for d, st in (dept_status or {}).items():
+        db.add("wl_dept_status", round_id=rnd["id"], department_id=d, status=st)
+    return rnd
+
+
+def _confirmed(db, line_id):
+    return [r["confirmed"] for r in db.tables["wl_rows"] if r["line_id"] == line_id]
+
+
+def _dstat(db):
+    return {r["department_id"]: r["status"] for r in db.tables["wl_dept_status"]}
+
+
+def test_moving_a_line_to_another_department_unconfirms_its_rows_and_reopens_the_new_department():
+    db = _db()
+    t = _term(db)
+    _filled_round(db, t, dept_status={1: "approved", 2: "submitted", 3: "returned"})
+    ln = t["lines"][0]                                      # กลุ่ม 1 → 2
+    other = t["lines"][1]
+    out = _call(db, ADMIN, mock_api.wl_curriculum_lines_update, ln["id"], REQ, body={"department_id": 2})
+    assert out["department_id"] == 2
+    assert _confirmed(db, ln["id"]) == [False] * 6          # ห้อง 6 ไม่ได้ยืนยันอยู่แล้ว
+    assert _confirmed(db, other["id"]) == [True] * 6        # บรรทัดอื่นไม่แตะ
+    assert _dstat(db) == {1: "approved", 2: "filling", 3: "returned"}
+    assert all(r["teacher_id"] is None for r in db.tables["wl_rows"])
+    detail = db.tables["wl_curriculum_log"][-1]["detail"]
+    assert "ยกเลิกการยืนยัน 5 แถว" in detail and mock_api._wl_dept_text(2) in detail and "กลับเป็นกำลังกรอก" in detail, detail
+    # กลุ่มใหม่ที่กำลังกรอก/ตีกลับคงเดิม
+    _call(db, ADMIN, mock_api.wl_curriculum_lines_update, other["id"], REQ, body={"department_id": 3})
+    assert _dstat(db) == {1: "approved", 2: "filling", 3: "returned"}
+    assert "กลับเป็นกำลังกรอก" not in db.tables["wl_curriculum_log"][-1]["detail"]
+    assert "ยกเลิกการยืนยัน 6 แถว" in db.tables["wl_curriculum_log"][-1]["detail"]
+
+
+def test_putting_the_same_department_or_code_back_changes_nothing_in_the_round():
+    db = _db()
+    t = _term(db)
+    _filled_round(db, t, dept_status={1: "approved", 2: "submitted"})
+    ln = t["lines"][0]
+    before = (_state(db)["wl_rows"], _dstat(db))
+    for body in ({"department_id": 1}, {"code": "ท21102", "department_id": 1, "weekly": 3}, {"code": "ท21102"}):
+        _call(db, ADMIN, mock_api.wl_curriculum_lines_update, ln["id"], REQ, body=body)
+        assert (_state(db)["wl_rows"], _dstat(db)) == before, body
+        assert "ยกเลิกการยืนยัน" not in db.tables["wl_curriculum_log"][-1]["detail"]
+
+
+def test_moving_an_option_unconfirms_its_teachers_and_reopens_the_new_department():
+    db = _db()
+    t = _term(db)
+    _filled_round(db, t, dept_status={7: "approved", 4: "approved"})
+    oid = t["option"]["id"]
+    _call(db, ADMIN, mock_api.wl_term_set_options_update, oid, REQ, {"department_id": 7})
+    assert [r["confirmed"] for r in db.tables["wl_option_teachers"]] == [True] and _dstat(db) == {7: "approved", 4: "approved"}
+    _call(db, ADMIN, mock_api.wl_term_set_options_update, oid, REQ, {"department_id": 4})
+    assert [r["confirmed"] for r in db.tables["wl_option_teachers"]] == [False]
+    assert _dstat(db) == {7: "approved", 4: "filling"}
+    detail = db.tables["wl_curriculum_log"][-1]["detail"]
+    assert "ยกเลิกการยืนยัน 1 ครู" in detail and "กลับเป็นกำลังกรอก" in detail, detail
+
+
+def test_moving_a_line_or_option_while_preparing_or_without_a_round_touches_nothing_else():
+    for status in ("preparing", None):
+        db = _db()
+        t = _term(db)
+        if status:
+            rnd = db.add("wl_rounds", year=2569, semester=2, label="2/2569", status=status)
+            db.add("wl_dept_status", round_id=rnd["id"], department_id=2, status="approved")
+        before = _state(db)
+        out = _call(db, ADMIN, mock_api.wl_curriculum_lines_update, t["lines"][0]["id"], REQ, body={"department_id": 2})
+        assert out["department_id"] == 2
+        _call(db, ADMIN, mock_api.wl_term_set_options_update, t["option"]["id"], REQ, {"department_id": 2})
+        after = _state(db)
+        for k in ("wl_rounds", "wl_dept_status", "wl_option_teachers"):
+            assert after[k] == before[k], (status, k)
+        assert not any(r["confirmed"] for r in after["wl_rows"]), status      # แถวที่ sync สร้างให้เป็นแถวใหม่ ยังไม่ยืนยัน
+        assert all("ยกเลิกการยืนยัน" not in e["detail"] for e in db.tables["wl_curriculum_log"])
+
+
+def _seed_source_with_gap(db, what):
+    """ภาค 2569/1 ที่มีบรรทัด (what="line") หรือตัวเลือก (what="option") ไม่มีกลุ่มสาระ · ภาค 2569/2 ว่าง"""
+    c = _call(db, ADMIN, mock_api.wl_curricula_create, REQ, {"year": 2569, "semester": 1, "name": "ม.1/1", "group_ids": [1]})
+    _call(db, ADMIN, mock_api.wl_curriculum_lines_create, REQ, {"curriculum_id": c["id"], "code": "ท21102", "weekly": 2})
+    s = _call(db, ADMIN, mock_api.wl_term_sets_create, REQ,
+              {"year": 2569, "semester": 1, "kind": "elective", "name": "เสรี", "group_ids": [1], "weekly": 2})
+    _call(db, ADMIN, mock_api.wl_term_set_options_create, REQ, {"set_id": s["id"], "code": "ศ21201"})
+    if what == "line":
+        _call(db, ADMIN, mock_api.wl_curriculum_lines_create, REQ,
+              {"curriculum_id": c["id"], "code": "X999", "name": "วิชาพิมพ์เอง", "weekly": 1})
+    else:
+        _call(db, ADMIN, mock_api.wl_term_set_options_create, REQ, {"set_id": s["id"], "code": "X998", "name": "ตัวเลือกพิมพ์เอง"})
+
+
+def test_seed_copy_into_a_filling_round_refuses_lines_and_options_without_department():
+    body = {"year": 2569, "semester": 2, "source": "copy", "from_year": 2569, "from_semester": 1}
+    for what in ("line", "option"):
+        db = _db()
+        _seed_source_with_gap(db, what)
+        db.add("wl_rounds", year=2569, semester=2, label="2/2569", status="filling")
+        before = _state(db)
+        c, d = _code(lambda: _call(db, ADMIN, mock_api.wl_curricula_seed, REQ, body))
+        assert c == 409 and _thai(d) and "1 รายการ" in d and "กลุ่มสาระ" in d, (what, c, d)
+        assert _state(db) == before, what
+        # รอบ preparing ผ่านเหมือนเดิม แม้มีของไม่มีกลุ่ม
+        for st in ("preparing", None):
+            db2 = _db()
+            _seed_source_with_gap(db2, what)
+            if st:
+                db2.add("wl_rounds", year=2569, semester=2, label="2/2569", status=st)
+            out = _call(db2, ADMIN, mock_api.wl_curricula_seed, REQ, body)
+            assert out["counts"]["curricula"] == 1, (what, st)
+    # ทุกบรรทัด/ตัวเลือกมีกลุ่ม → ผ่านแม้รอบ filling
+    db = _db()
+    c = _call(db, ADMIN, mock_api.wl_curricula_create, REQ, {"year": 2569, "semester": 1, "name": "ม.1/1", "group_ids": [1]})
+    _call(db, ADMIN, mock_api.wl_curriculum_lines_create, REQ, {"curriculum_id": c["id"], "code": "ท21102", "weekly": 2})
+    db.add("wl_rounds", year=2569, semester=2, label="2/2569", status="filling")
+    out = _call(db, ADMIN, mock_api.wl_curricula_seed, REQ, body)
+    assert out["counts"]["lines"] == 1
 
 # ── ทะเบียนวิชา: รหัสห้ามซ้ำ · การดึงวิชา ─────────────────────────────────────
 def test_duplicate_subject_code_is_409_on_create_and_rename():
