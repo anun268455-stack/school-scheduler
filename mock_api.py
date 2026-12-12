@@ -16561,7 +16561,8 @@ def _wl_iso(v: Any) -> Any:
     return v.isoformat() if hasattr(v, "isoformat") else v
 
 
-def wl_round_view(row: dict[str, Any], active_term: dict[str, Any] | None = None) -> dict[str, Any]:
+def wl_round_view(row: dict[str, Any], active_term: dict[str, Any] | None = None,
+                  running: dict[str, Any] | None = None) -> dict[str, Any]:
     """แถวของ wl_rounds + จำนวน rows/sets/options ที่ผู้เรียกนับมา (_wl_round_counts) → รูป "รอบ" ในสัญญา
 
     counts.unconverted = จำนวนรายการที่แปลงแผนไม่ได้ ณ ตอนเปิดรอบ (เก็บใน wl_rounds.unconverted) · ตัวรายการให้เฉพาะ admin
@@ -16570,6 +16571,8 @@ def wl_round_view(row: dict[str, Any], active_term: dict[str, Any] | None = None
     (ชุดกิจกรรมที่ต้องลงคาบเอง ฯลฯ ให้เปิดดูทีหลังในหน้ารอบ) · ยังไม่ส่ง = None ทั้งสามช่อง
     exported_text = wl_round_export_text (เทอมของรอบเปิดอยู่ · ปิดภาคเรียนแล้ว · ถูกปิดไว้ — active_term = เทอมที่เปิด) · ยังไม่ส่ง = None
     amending_since (ทาง ข.) = เวลาที่ admin เปิดรอบให้แก้กลางเทอม (ISO) · ไม่ได้แก้อยู่ = None
+    running = ผลของ _term_running_identity() ที่ผู้เรียกคิดครั้งเดียวต่อคำขอ · ช่องคืน running = รอบนี้เป็นของภาคเรียนที่เปิดอยู่ในโปรแกรม
+    จัดตารางหรือไม่ (เปิดให้แก้กลางเทอมได้เฉพาะรอบแบบนี้) · ไม่ส่งมา/ไม่มีภาคที่เปิดอยู่ = False
     """
     return {"id": row["id"], "year": row["year"], "semester": row["semester"], "label": row["label"],
             "status": row["status"], "opened_at": _wl_iso(row["opened_at"]), "closed_at": _wl_iso(row["closed_at"]),
@@ -16578,7 +16581,8 @@ def wl_round_view(row: dict[str, Any], active_term: dict[str, Any] | None = None
                        "unconverted": len(row.get("unconverted") or [])},
             "exported_at": _wl_iso(row.get("exported_at")), "exported_label": row.get("exported_label"),
             "export_report": row.get("export_report"), "exported_text": wl_round_export_text(row, active_term),
-            "amending_since": _wl_iso(row.get("amending_since"))}
+            "amending_since": _wl_iso(row.get("amending_since")),
+            "running": running is not None and (row["year"], row["semester"]) == (running["year"], running["semester"])}
 
 
 def _wl_round_counts(cur, rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -16606,7 +16610,7 @@ def _wl_round_counts(cur, rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _wl_round_detail(cur, row: dict[str, Any]) -> dict[str, Any]:
     """รอบ + รายการที่แปลงแผนไม่ได้ ณ ตอนเปิดรอบ (ของ admin)"""
-    return {**wl_round_view(_wl_round_counts(cur, [row])[0], CURRENT_TERM),
+    return {**wl_round_view(_wl_round_counts(cur, [row])[0], CURRENT_TERM, _term_running_identity()),
             "unconverted": list(row["unconverted"] or [])}
 
 
@@ -16801,7 +16805,8 @@ def wl_rounds_list(request: Request) -> list[dict[str, Any]]:
         else:
             cur.execute(_wl_round_select(" WHERE status <> %s", order), ("preparing",))
         rounds = [dict(zip(_WL_ROUND_COLS, r)) for r in cur.fetchall()]
-        return [wl_round_view(r, CURRENT_TERM) for r in _wl_round_counts(cur, rounds)]
+        running = _term_running_identity()
+        return [wl_round_view(r, CURRENT_TERM, running) for r in _wl_round_counts(cur, rounds)]
 
 
 @app.get("/api/workload/rounds/preview")
@@ -16922,10 +16927,11 @@ def wl_rounds_open(round_id: int, request: Request) -> dict[str, Any]:
 
 @app.post("/api/workload/rounds/{round_id}/close")
 def wl_rounds_close(round_id: int, request: Request, body: Any = Body(None)) -> dict[str, Any]:
-    """ปิดรอบ: ต้องพิมพ์ชื่อรอบ (เช่น 2/2569) ให้ตรง · ปิดแล้วหลักสูตรของภาคเรียนนั้นอ่านอย่างเดียวตลอดไป
+    """ปิดรอบ: ต้องพิมพ์ชื่อรอบ (เช่น 2/2569) ให้ตรง · ปิดแล้วหลักสูตรของภาคเรียนนั้นอ่านอย่างเดียว (admin เปิดรอบให้แก้กลางเทอมได้
+    ถ้าเป็นภาคที่เปิดอยู่ในโปรแกรมจัดตาราง — wl_rounds_amend)
 
     ปิดได้เฉพาะรอบที่เปิดให้กรอกแล้ว (filling) — ปิดรอบที่ยังเตรียมอยู่ (เช่น เปิดผิดภาคเรียน) จะล็อกหลักสูตรของภาคเรียนนั้น
-    ตลอดไป และ UNIQUE (year, semester) ทำให้ภาคเรียนนั้นไม่มีวันมีรอบอีก จึงให้ยกเลิก (DELETE) แทน
+    ตลอดไป (รอบที่ยังเตรียมเปิดให้แก้กลางเทอมไม่ได้) และ UNIQUE (year, semester) ทำให้ภาคเรียนนั้นไม่มีวันมีรอบอีก จึงให้ยกเลิก (DELETE) แทน
     อ่านแถวรอบ FOR UPDATE: การแก้หลักสูตรที่ล็อกแถวนี้ (FOR NO KEY UPDATE) อยู่ก่อนต้อง commit ก่อนรอบปิด
     ส่วนที่มาทีหลังจะเห็นว่าปิดแล้วและถูกปฏิเสธ (_wl_refuse_locked)
     ทาง ข.: รอบที่เปิดให้แก้กลางเทอม (ส่งแล้วก็ได้ — _wl_round_for_update ยอมเพราะ amending_since) ปิดกลับด้วยทางนี้ได้ · ปิดแล้วล้าง
@@ -16943,8 +16949,8 @@ def wl_rounds_close(round_id: int, request: Request, body: Any = Body(None)) -> 
                                      "ถ้าเปิดรอบผิดภาคเรียนหรือไม่ใช้รอบนี้แล้ว ให้ยกเลิกรอบแทน")
         typed = f.get("confirm_label")
         if not isinstance(typed, str) or typed.strip() != r["label"]:
-            raise HTTPException(400, f"พิมพ์ชื่อรอบ {r['label']} ให้ตรงเพื่อยืนยันการปิดรอบ — ปิดแล้วหัวหน้ากลุ่มสาระแก้ไม่ได้อีก "
-                                     "และหลักสูตรของภาคเรียนนี้จะแก้ไม่ได้ตลอดไป")
+            raise HTTPException(400, f"พิมพ์ชื่อรอบ {r['label']} ให้ตรงเพื่อยืนยันการปิดรอบ — ปิดแล้วหัวหน้ากลุ่มสาระและหลักสูตรของภาคเรียนนี้แก้ไม่ได้ "
+                                     "จนกว่าผู้ดูแลระบบจะเปิดรอบให้แก้กลางเทอม (ทำได้เมื่อภาคเรียนนี้เป็นภาคที่เปิดอยู่ในโปรแกรมจัดตาราง)")
         cur.execute("UPDATE wl_rounds SET status = %s, closed_at = now(), amending_since = %s WHERE id = %s "
                     f"RETURNING {', '.join(_WL_ROUND_COLS)}", ("closed", None, round_id))
         return _wl_round_detail(cur, dict(zip(_WL_ROUND_COLS, cur.fetchone())))
@@ -17010,12 +17016,12 @@ def wl_rounds_amend(round_id: int, request: Request) -> dict[str, Any]:
 
 _WL_PLAN_UPDATE_COLS = ("id", "round_id", "term_id", "year", "semester", "at", "by", "accepted", "rejected", "report")
 WL_PLAN_UPDATES_OF_ROUND_SQL = (f"SELECT {', '.join(_WL_PLAN_UPDATE_COLS)} FROM wl_plan_updates WHERE round_id = %s "
-                                "ORDER BY at DESC, id DESC")
+                                "ORDER BY at DESC, id DESC LIMIT 50")
 
 
 @app.get("/api/workload/rounds/{round_id}/plan-updates")
 def wl_round_plan_updates(round_id: int, request: Request) -> list[dict[str, Any]]:
-    """ประวัติการอัปเดตแผนกลางเทอมของรอบ (ทาง ข. แบบข้อ 4.5 — หน้ารอบของเว็บบอกเมื่อไหร่ · ใคร · ยอมรับ/ไม่ยอมรับกี่ข้อ) — admin ·
+    """ประวัติการอัปเดตแผนกลางเทอมของรอบ 50 ครั้งล่าสุด (ทาง ข. แบบข้อ 4.5 — หน้ารอบของเว็บบอกเมื่อไหร่ · ใคร · ยอมรับ/ไม่ยอมรับกี่ข้อ) — admin ·
     อ่านอย่างเดียว ใหม่ก่อน · [{id, round_id, term_id (ว่าง = ตอนนั้นยังไม่เคยสร้างเทอม), year, semester, at (ISO), by,
     accepted [{key, pile, label, auto}], rejected [{key, pile, label}], report {token, todos, round_closed, writeback}}] ตามที่
     POST /api/terms/plan-update บันทึก · ไม่เคยอัปเดต = [] · ไม่มีรอบ = 404"""
