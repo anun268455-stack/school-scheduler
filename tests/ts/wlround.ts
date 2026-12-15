@@ -18,7 +18,7 @@ import {
   termReadiness, changeRow, teacherDraft, retryFields, reviewGap, refreshDue, REFRESH_GAP_MS, bulkConfirmTargets, unsavedDraftsText,
   roundExportChip, exportActivityLines, EXPORT_DONE_TEXT, EXPORT_PARKED_TEXT,
   amendAction, amendChip, amendNotes, AMEND_CHIP_TEXT, AMEND_OTHER_OPEN, isPlanUpdate, planUpdateLine, planUpdateItems,
-  amendBoxAfter, AMEND_FINISH_TEXT, stillClosed,
+  amendBoxAfter, AMEND_FINISH_TEXT, stillClosed, closeRoundNote, amendIdAfterReload,
   type PlanUpdate,
   type DeptStatus, type OptionTeacher, type Round, type RoundOption, type RoundPreview, type RoundRow, type TeacherLoad,
 } from "../../workload/src/round.ts";
@@ -962,6 +962,7 @@ test("amendNotes: กล่องยืนยันบอกสิ่งที�
   ok(amendNotes(R({ status: "closed", exported_at: SENT_AT, exported_label: "2/2569" })).some((l) => l.includes("ส่งซ้ำไม่ได้")),
      "รอบที่ส่งแล้ว");
   // รีวิวทั้งสาขา I1: รอบที่ปิดแล้วใช้อัปเดตได้เลย (เปิดให้แก้เฉพาะเมื่อจะแก้) · เปิดแล้วทุกกลุ่มกลับเป็นกำลังกรอก → จบได้สองทาง
+  ok(plain[0].includes("ยืนยันครบ"), `บรรทัดแรกบอกเงื่อนไข ยืนยันครบ — ได้ ${plain[0]}`);
   ok(plain[0].includes("ไม่ต้องเปิดให้แก้") && plain[0].includes("ใช้ได้เลย"), `บรรทัดแรกกันการเปิดให้แก้โดยไม่จำเป็น — ได้ ${plain[0]}`);
   ok(plain.some((l) => l.includes("รวมกลุ่มที่ไม่ได้แก้")), "บอกว่าทุกกลุ่มกลับเป็นกำลังกรอก แม้กลุ่มที่ไม่ได้แก้");
   ok(plain.some((l) => l.includes(AMEND_FINISH_TEXT)), "บอกสองทางที่ทำให้รอบใช้ได้อีก");
@@ -975,6 +976,29 @@ test("stillClosed: หลังโหลดรายการรอบใหม�
   eq(stillClosed([R({ id: 1, status: "filling", amending_since: AMEND_AT })], 1), null);
   eq(stillClosed([closed], 2), null);
   eq(stillClosed([closed], null), null);
+});
+
+test("amendAction: ช่อง running — false = ไม่ขึ้นปุ่ม · true/ไม่มีช่อง = กฎเดิม", () => {
+  const closed = R({ id: 1, status: "closed", closed_at: "2026-11-17T03:00:00+00:00" });
+  eq(amendAction({ ...closed, running: false }, []), { show: false, blocker: null });
+  eq(amendAction({ ...closed, running: true }, []), { show: true, blocker: null });
+  eq(amendAction(closed, []), { show: true, blocker: null });
+  const next = R({ id: 2, label: "1/2570", status: "preparing" });
+  eq(amendAction({ ...closed, running: false }, [next, closed]), { show: false, blocker: null });
+  ok(amendAction({ ...closed, running: true }, [next, closed]).blocker !== null, "บอกรอบอื่นที่ยังไม่ปิด");
+});
+
+test("closeRoundNote: ไม่พูดว่าถาวร/ตลอดไป และบอกว่าเปิดรอบให้แก้กลางเทอมได้", () => {
+  const t = closeRoundNote();
+  ok(hasThai(t) && !t.includes("ถาวร") && !t.includes("ตลอดไป") && t.includes("เปิดรอบให้แก้กลางเทอม"), t);
+});
+
+test("amendIdAfterReload: เปิดให้แก้สำเร็จแล้ว ล้างเสมอ · ไม่ใช่ = stillClosed", () => {
+  const list = [R({ id: 7, status: "closed" })];
+  eq(amendIdAfterReload(list, 7, true), null);
+  eq(amendIdAfterReload(list, 7, false), 7);
+  eq(amendIdAfterReload(list, null, true), null);
+  eq(amendIdAfterReload([R({ id: 7, status: "filling" })], 7, false), null);
 });
 
 test("amendBoxAfter: กล่องยืนยันเปิดให้แก้หลังกด — สำเร็จ = ค้างไว้จนรายการรอบใหม่มาถึง · 409/404 (ข้อความขึ้นบนสุด) = ปิดกล่อง · อื่น = ค้างพร้อมข้อความ (รีวิว T5 m3)", () => {

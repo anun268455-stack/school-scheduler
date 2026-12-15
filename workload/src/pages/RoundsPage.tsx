@@ -5,7 +5,7 @@ import { guessTerm, thaiDateTime, type CurriculumTerm } from "../curriculum";
 import { listTerms } from "../curriculumApi";
 import {
   AMEND_FINISH_TEXT, amendAction, amendBoxAfter, amendNotes, checkCloseLabel, checkRoundForm, closedRounds, currentRound,
-  defaultOpenTerm, openBlocker, previewLines, previewWarnings, roundActions, roundLabel, stillClosed, termReadiness,
+  defaultOpenTerm, openBlocker, previewLines, previewWarnings, roundActions, roundLabel, stillClosed, amendIdAfterReload, closeRoundNote, termReadiness,
   type Round, type RoundPreview, type Term,
 } from "../round";
 import { amendRound, cancelRound, closeRound, createRound, listRounds, openRound, previewRound } from "../roundApi";
@@ -117,13 +117,18 @@ export default function RoundsPage(props: {
   }, [flash]);
   const [closingId, setClosingId] = useState<number | null>(null);
   const [amendingId, setAmendingId] = useState<number | null>(null);
+  // กล่องยืนยันบอกว่าเปิดให้แก้สำเร็จแล้ว (ref ไม่ใช่ state: ไม่ต้องวาดใหม่ แค่ให้ effect ข้างล่างอ่านตอนรายการรอบมาถึง)
+  const amendSent = useRef(false);
   // รายการรอบใหม่มาถึง: รอบที่เปิดดู/กำลังยืนยันเปิดให้แก้ไม่ได้ปิดอยู่แล้ว (เช่นเพิ่งเปิดให้แก้ → เป็นรอบปัจจุบัน) → ล้าง
   // ล้างตรงนี้ ไม่ใช่ตอนกดสำเร็จ: ระหว่างรอรายการ หน้ายังแสดงรอบเดิม ไม่ใช่การ์ดเปิดรอบใหม่แวบหนึ่ง (รีวิว T5 m2)
   useEffect(() => {
     const list = rounds.list;
     if (!list) return;
     setViewId((v) => stillClosed(list, v));
-    setAmendingId((a) => stillClosed(list, a));
+    // สำเร็จแล้วล้างเสมอ — แท็บอื่นอาจปิดรอบระหว่างโหลด รอบกลับเป็นปิดแล้วกล่องจะค้างปุ่มเทา (amendIdAfterReload)
+    const sent = amendSent.current;
+    amendSent.current = false;
+    setAmendingId((a) => amendIdAfterReload(list, a, sent));
   }, [rounds.list]);
 
   const list = rounds.list;
@@ -204,7 +209,8 @@ export default function RoundsPage(props: {
             <p className="mb-5 max-w-3xl text-[15px] text-muted" data-testid="amend-blocker">{amend.blocker}</p>
           )}
           {amend.show && !amend.blocker && amendingId === shown.id && (
-            <AmendRoundBox round={shown} working={working} run={run} onCancel={() => setAmendingId(null)} />
+            <AmendRoundBox round={shown} working={working} run={run} onCancel={() => setAmendingId(null)}
+              onSent={() => { amendSent.current = true; }} />
           )}
           {shown.status === "preparing" && (
             <PreparingBar round={shown} working={working} run={run} onOpenCurriculum={props.onOpenCurriculum} tick={tick} />
@@ -271,15 +277,15 @@ function CloseRoundBox(props: { round: Round; working: boolean; run: Run; onCanc
     if (problem) return;
     await props.run(async () => {
       await closeRound(round.id, typed.trim());
-      return `ปิดรอบ ${round.label} แล้ว — หัวหน้ากลุ่มสาระแก้ไม่ได้อีก หลักสูตรของภาคเรียนนี้อ่านอย่างเดียว · ดูย้อนหลังได้ที่รายการรอบเก่า`;
+      return `ปิดรอบ ${round.label} แล้ว — หัวหน้ากลุ่มสาระแก้ไม่ได้แล้ว หลักสูตรของภาคเรียนนี้อ่านอย่างเดียว · ดูย้อนหลังได้ที่รายการรอบเก่า`;
     }, setError);
   };
   return (
     <form onSubmit={submit} aria-label={`ปิดรอบ ${round.label}`} data-testid="close-round"
       className="mb-5 max-w-xl space-y-3 rounded-card border border-bad bg-surface p-4 sm:p-5">
-      <p className="font-semibold">ปิดรอบ {round.label} ถาวร</p>
+      <p className="font-semibold">ปิดรอบ {round.label}</p>
       <p className="text-[15px] text-muted">
-        ปิดแล้วหัวหน้ากลุ่มสาระแก้ไม่ได้อีก หลักสูตรของภาคเรียนนี้แก้ไม่ได้ตลอดไป และรอบนี้ย้ายไปอยู่ในรายการรอบเก่า (เปิดดูได้อ่านอย่างเดียว)
+        {closeRoundNote()}
       </p>
       <Field label={`พิมพ์ ${round.label} เพื่อยืนยัน`} htmlFor={id}>
         <input
@@ -308,7 +314,7 @@ function CloseRoundBox(props: { round: Round; working: boolean; run: Run; onCanc
 
 // ---- ทาง ข.: เปิดรอบที่ปิดแล้วให้แก้กลางเทอม (ยืนยันก่อน · 409 ไทยของเซิร์ฟเวอร์ขึ้นบนสุดของหน้าแล้วโหลดรายการรอบใหม่) ----
 
-function AmendRoundBox(props: { round: Round; working: boolean; run: Run; onCancel: () => void }) {
+function AmendRoundBox(props: { round: Round; working: boolean; run: Run; onCancel: () => void; onSent: () => void }) {
   const { round } = props;
   const [error, setError] = useState<string | null>(null);
   // สำเร็จแล้ว: ปุ่มล็อกจนรายการรอบใหม่มาถึง (รอบเป็นเปิดให้กรอก → กล่องนี้หายเอง · stillClosed ล้างสถานะของหน้า) — ไม่ให้กดซ้ำระหว่างรอ
@@ -320,7 +326,10 @@ function AmendRoundBox(props: { round: Round; working: boolean; run: Run; onCanc
       return `เปิดรอบ ${r.label} ให้แก้กลางเทอมแล้ว — หัวหน้ากลุ่มสาระแก้ได้อีก · ${AMEND_FINISH_TEXT}`;
     }, (message) => { inBox = true; setError(message); });
     const next = amendBoxAfter(ok, inBox);
-    if (next === "done") setSent(true);
+    if (next === "done") {
+      setSent(true);
+      props.onSent();
+    }
     else if (next === "close") props.onCancel();   // 409/404: ข้อความไทยของเซิร์ฟเวอร์ขึ้นบนสุดของหน้าแล้ว รายการรอบกำลังโหลดใหม่
   };
   const locked = props.working || sent;

@@ -10,7 +10,7 @@ const TONE_SOFT: Record<Tone, string> = {
   ok: "bg-ok-soft text-ok",
   info: "bg-info-soft text-info",
   bad: "bg-bad-soft text-bad",
-  mute: "bg-line2 text-muted",
+  mute: "bg-line2 text-muted-chip",
 };
 
 type Props = HTMLAttributes<HTMLSpanElement> & {

@@ -10,8 +10,14 @@
   --surface: #fff;
   --line: #e8e2d6;
   --line2: #f1ece3;
+  /* ขอบช่องกรอก/ช่องเลือก (WCAG 1.4.11 ต้อง >= 3:1) — แยกจาก --line ที่ใช้กับเส้นแบ่งและขอบการ์ด ไม่งั้นทั้งหน้าดูหนัก
+     #8a8374: บน --surface #fff = 3.76:1 · บน --bg #f6f3ec = 3.40:1 (คำนวณด้วยสูตร relative luminance ของ WCAG 2) */
+  --field: #8a8374;
   --ink: #2b2a26;
   --muted: #736d62;
+  /* ตัวอักษรของ Chip mute บนพื้น --line2 #f1ece3: --muted ได้ 4.36:1 (ไม่ถึง 4.5) จึงใช้ #6a645a = 4.98:1
+     แยกโทเค็นเพื่อไม่ให้ text-muted ที่อื่นเปลี่ยนไปด้วย */
+  --muted-chip: #6a645a;
   --brand: #1f6f6b;
   --brand-strong: #185854; /* ปุ่มหลักตอนชี้/กด — ต้องเข้มกว่า brand ไม่ใช่สีใหม่ */
   --brand-soft: #e3efec;
@@ -61,7 +67,7 @@
 @layer components {
   /* ช่องกรอกและตัวเลือกของทุกหน้า (ทะเบียน · รหัสเข้า · หน้าของขั้นที่ 2) ใช้คลาสเดียวกัน */
   .input {
-    @apply min-h-[38px] max-w-full rounded-lg border border-line bg-surface px-3 py-1.5 leading-6 text-ink;
+    @apply min-h-[38px] max-w-full rounded-lg border border-field bg-surface px-3 py-1.5 leading-6 text-ink;
     @apply placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-50;
   }
   /* ช่องบรรทัดเดียวสูงเท่ากันทุกชนิด (select ของ Chrome สูงกว่า input ถ้าไม่บังคับ) — ป้ายเหนือช่องในแถวเดียวกันจึงตรงกัน */

@@ -114,7 +114,7 @@ export default function LoginPage({ onLoggedIn, notice, info, onOpenSetup }: Pro
 
         {status.kind === "ok" && !status.needsSetup && (
           <p className="border-t border-line2 pt-3 text-sm">
-            <button type="button" onClick={() => onOpenSetup(false)} className="font-medium text-brand underline-offset-2 hover:underline">
+            <button type="button" onClick={() => onOpenSetup(false)} className="font-medium text-brand underline underline-offset-2 hover:decoration-2">
               ลืมรหัสผู้ดูแลระบบ
             </button>
             <span className="text-muted"> (ต้องใช้รหัสตั้งค่าจาก Render)</span>

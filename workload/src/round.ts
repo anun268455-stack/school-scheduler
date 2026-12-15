@@ -41,6 +41,8 @@ export type Round = {
   /** ทาง ข.: admin เปิดรอบที่ปิดแล้วให้แก้กลางเทอมเมื่อ (ISO) · ไม่ได้แก้อยู่ (ปิดรอบ/อัปเดตในโปรแกรมแล้ว) = null ·
    *  ไม่มีช่อง = เซิร์ฟเวอร์รุ่นก่อน */
   amending_since?: string | null;
+  /** รอบนี้เป็นของภาคเรียนที่เปิดอยู่ในโปรแกรมจัดตารางหรือไม่ (เปิดให้แก้กลางเทอมได้เฉพาะรอบแบบนี้) · ไม่มีช่อง = เซิร์ฟเวอร์รุ่นก่อน */
+  running?: boolean;
 };
 /** GET /rounds/{id} · POST /rounds · open · close (admin) — มีตัวรายการที่แปลงไม่ได้ */
 export type RoundDetail = Round & { unconverted: Unconverted[] };
@@ -203,7 +205,7 @@ export function closedRounds<R extends Pick<Round, "status">>(rounds: readonly R
 }
 
 // ---- รอบที่ส่งเข้าโปรแกรมจัดตารางแล้ว (ขั้นที่ 3) ----
-// รอบที่ส่งแล้วถูกปิดถาวร (เซิร์ฟเวอร์ตั้งสถานะปิดตอนส่ง และทุก route เขียนของรอบตอบ 409) ปุ่มแก้ทุกปุ่มจึงหายไปเองตามสถานะปิด
+// รอบที่ส่งแล้วถูกปิด (เซิร์ฟเวอร์ตั้งสถานะปิดตอนส่ง และทุก route เขียนของรอบตอบ 409 — เปิดกลับได้ทางเดียวคือทาง ข. ด้านล่าง) ปุ่มแก้ทุกปุ่มจึงหายไปเองตามสถานะปิด
 // (roundActions · reviewActions · editState) — ที่ต้องเพิ่มคือบอกว่าส่งแล้ว เป็นเทอมไหน และเทอมนั้นยังเปิดอยู่ไหม
 
 /** ส่วนท้ายของ exported_text เมื่อเทอมของรอบถูกปิดไว้และเทอมที่เปิดเก่ากว่า (ปลดล็อกย้อน) — ชิ้นเดียวกับ WL_EXPORT_SUFFIX["parked"]
@@ -266,13 +268,14 @@ export function amendChip(r: Pick<Round, "amending_since">): { tone: Tone; text:
 /**
  * ปุ่ม "เปิดให้แก้กลางเทอม" ของรอบ: show = รอบที่ปิดแล้ว ยกเว้นรอบที่ส่งแล้วซึ่งเทอมของมันปิดภาคเรียนแล้วหรือถูกปิดไว้
  * (ไม่ใช่ภาคเรียนที่เปิดอยู่ เซิร์ฟเวอร์ปฏิเสธแน่) · blocker = มีรอบอื่นที่ยังไม่ปิด (บอกเหตุแทนปุ่มที่กดแล้วได้ 409)
- * รอบที่ไม่เคยส่งของภาคเรียนอื่น เว็บนี้รู้ไม่ได้ว่าภาคไหนเปิดอยู่ในโปรแกรม — เซิร์ฟเวอร์ตอบข้อความไทยบอกเอง
+ * running === false (เซิร์ฟเวอร์บอกว่ารอบไม่ใช่ของภาคเรียนที่เปิดอยู่) = ไม่ขึ้นปุ่ม · ไม่มีช่อง (เซิร์ฟเวอร์รุ่นก่อน) = กฎเดิม
+ * เซิร์ฟเวอร์ตอบข้อความไทยบอกเองถ้ายังชนกัน
  */
 export function amendAction(
-  round: Pick<Round, "id" | "status" | "exported_at" | "exported_label" | "exported_text">,
+  round: Pick<Round, "id" | "status" | "exported_at" | "exported_label" | "exported_text" | "running">,
   rounds: readonly Pick<Round, "id" | "label" | "status">[],
 ): { show: boolean; blocker: string | null } {
-  if (round.status !== "closed") return { show: false, blocker: null };
+  if (round.status !== "closed" || round.running === false) return { show: false, blocker: null };
   const sent = roundExportChip(round);
   if (sent && sent.state !== "open") return { show: false, blocker: null };
   const others = rounds.filter((r) => r.id !== round.id && r.status !== "closed").map((r) => r.label);
@@ -295,7 +298,7 @@ export const AMEND_FINISH_TEXT =
 /** กล่องยืนยันเปิดให้แก้กลางเทอม: สิ่งที่จะเกิด และทางต่อ (แบบข้อ 4.1) · บรรทัดแรกกันการเปิดให้แก้โดยไม่จำเป็น (รีวิวทั้งสาขา I1) */
 export function amendNotes(round: Pick<Round, "label" | "exported_at">): string[] {
   const lines = [
-    "ถ้าแค่จะอัปเดตแผนในโปรแกรมจากรอบนี้โดยไม่แก้อะไร ไม่ต้องเปิดให้แก้ — รอบที่ปิดแล้วใช้ได้เลย (กด “อัปเดตแผนจากรอบอัตรากำลัง” ในโปรแกรมจัดตารางสอน)",
+    "ถ้าแค่จะอัปเดตแผนในโปรแกรมจากรอบนี้โดยไม่แก้อะไร และทุกรายการมีครูและยืนยันครบแล้ว ไม่ต้องเปิดให้แก้ — รอบที่ปิดแล้วใช้ได้เลย (กด “อัปเดตแผนจากรอบอัตรากำลัง” ในโปรแกรมจัดตารางสอน)",
     `รอบ ${round.label} กลับเป็น "เปิดให้กรอก" และทุกกลุ่มสาระกลับเป็น "กำลังกรอก" (รวมกลุ่มที่ไม่ได้แก้) — รายการที่ยืนยันแล้วยังยืนยันอยู่ · หลักสูตรของภาคเรียนนี้แก้ได้อีก`,
     `${AMEND_FINISH_TEXT} — ติ๊กรับทีละข้อ แล้วรอบที่ยังเปิดอยู่จะกลับเป็นปิดเอง`,
     "ใช้ได้เฉพาะรอบของภาคเรียนที่เปิดอยู่ในโปรแกรมจัดตาราง · ตารางสอนยังไม่ถูกแตะจนกว่าจะกดอัปเดตในโปรแกรม",
@@ -310,6 +313,20 @@ export function amendNotes(round: Pick<Round, "label" | "exported_at">): string[
  */
 export function stillClosed(rounds: readonly Pick<Round, "id" | "status">[], id: number | null): number | null {
   return id !== null && rounds.some((r) => r.id === id && r.status === "closed") ? id : null;
+}
+
+/**
+ * หลังโหลดรายการรอบใหม่ของกล่องยืนยันเปิดให้แก้: เปิดให้แก้สำเร็จแล้ว (sent) = ล้างเสมอ แม้รอบกลับเป็นปิดแล้ว (แท็บอื่นปิดรอบระหว่างโหลด —
+ * ไม่งั้นกล่องค้างปุ่มเทา) · ยังไม่สำเร็จ = stillClosed เดิม
+ */
+export function amendIdAfterReload(rounds: readonly Pick<Round, "id" | "status">[], id: number | null, sent: boolean): number | null {
+  return sent ? null : stillClosed(rounds, id);
+}
+
+/** ย่อหน้าของกล่องปิดรอบ — ปิดแล้วไม่ถาวร: admin เปิดรอบให้แก้กลางเทอมได้ (ทาง ข.) */
+export function closeRoundNote(): string {
+  return "ปิดแล้วหัวหน้ากลุ่มสาระแก้ไม่ได้ หลักสูตรของภาคเรียนนี้อ่านอย่างเดียว และรอบนี้ย้ายไปอยู่ในรายการรอบเก่า — "
+    + "ถ้าต้องแก้ภายหลัง ผู้ดูแลระบบเปิดรอบให้แก้กลางเทอมได้ (ทำได้เมื่อภาคเรียนนี้เป็นภาคที่เปิดอยู่ในโปรแกรมจัดตาราง)";
 }
 
 /**
@@ -518,7 +535,7 @@ export function roundStats(round: Pick<Round, "counts">, depts: readonly DeptSta
 
 // ---- ปุ่มตามสถานะ (ตามที่เซิร์ฟเวอร์ยอมจริง ไม่งั้นกดแล้วได้ 409) ----
 
-/** ปุ่มของรอบ: เตรียม → เปิดให้กรอก/ยกเลิกรอบ (ปิดไม่ได้ — ปิดแล้วล็อกหลักสูตรตลอดไป) · เปิดให้กรอก → ปิดรอบ ตรวจ/ตีกลับ */
+/** ปุ่มของรอบ: เตรียม → เปิดให้กรอก/ยกเลิกรอบ (ปิดไม่ได้ — ปิดรอบที่ยังเตรียมแล้วล็อกหลักสูตรตลอดไป) · เปิดให้กรอก → ปิดรอบ ตรวจ/ตีกลับ */
 export function roundActions(status: RoundStatus): { open: boolean; cancel: boolean; close: boolean; review: boolean } {
   return {
     open: status === "preparing",
@@ -587,6 +604,7 @@ export function isRound(d: unknown): d is Round {
   if (!isObj(d) || !isInt(d.id) || !isInt(d.year) || !isInt(d.semester) || !isText(d.label)) return false;
   if (!ROUND_STATUSES.includes(d.status as string) || !isText(d.opened_at) || !isTextOrNull(d.closed_at)) return false;
   if (![d.exported_at, d.exported_label, d.exported_text, d.amending_since].every(isAbsentOr(isTextOrNull))) return false;
+  if (!isAbsentOr((v) => typeof v === "boolean")(d.running)) return false;
   if (!isAbsentOr(isReportOrNull)(d.export_report)) return false;
   const c = d.counts;
   return isObj(c) && isCount(c.rows) && isCount(c.sets) && isCount(c.options) && isCount(c.unconverted);

@@ -191,6 +191,25 @@ def test_prefill_option_takes_teachers_of_its_own_set_exact_rooms_then_name():
                                                                         7: [(116, 30), (101, None)]}
 
 
+def test_prefill_renamed_pool_takes_only_the_pool_left_without_a_name_match():
+    # review focus 5: pool A, B ห้องเดียวกัน · รอบมีชุด A และ B2 (B ถูกเปลี่ยนชื่อ) → B2 ได้ครูของ B เท่านั้น · A ได้ของ A
+    prop = _prop(sets=[_named([1, 2], [(6, 108, None)], "A"), _named([1, 2], [(6, 109, None)], "B")])
+    ka = {"option_id": 1, "group_ids": [2, 1], "sched_subject_id": 6, "kind": "elective", "name": "A"}
+    kb = {"option_id": 2, "group_ids": [1, 2], "sched_subject_id": 6, "kind": "elective", "name": "B2"}
+    sib = [ka, kb]
+    assert _ids(mock_api.wl_prefill(prop, [], sib, SUBJECT_IDS)) == {1: [(108, None)], 2: [(109, None)]}
+    # ของเก่า (ไม่มี siblings) = ทุกชุดที่ห้องตรง
+    assert [s["name"] for s in mock_api._wl_prefill_sets(kb, prop["sets"])] == ["A", "B"]
+    assert [s["name"] for s in mock_api._wl_prefill_sets(kb, prop["sets"], None)] == ["A", "B"]
+    assert [s["name"] for s in mock_api._wl_prefill_sets(kb, prop["sets"], sib)] == ["B"]
+    # เหลือฝั่งละมากกว่าหนึ่งชุด → ทุกชุดที่ห้องตรง (กฎเดิม)
+    prop3 = _prop(sets=[_named([1, 2], [(6, 108, None)], "A"), _named([1, 2], [(6, 109, None)], "B"),
+                        _named([1, 2], [(6, 110, None)], "C")])
+    k2 = {**kb, "option_id": 3, "name": "C2"}
+    ks = [ka, kb, k2]
+    assert [s["name"] for s in mock_api._wl_prefill_sets(kb, prop3["sets"], ks)] == ["A", "B", "C"]
+
+
 def test_prefill_option_whose_set_rooms_changed_falls_back_to_overlapping_sets():
     # ไม่มีชุดชนิดเดียวกันที่ห้องตรงพอดี (admin เพิ่ม/ลดห้องของชุดหลังตั้งต้น) → กฎเดิม: ทุกชุดที่ห้องซ้อนอย่างน้อยหนึ่งห้อง
     prop = _prop(sets=[_named([1, 2], [(6, 108, 30)], "ก"), _named([3, 4], [(6, 109, None)], "ข"),
@@ -305,7 +324,7 @@ def _sql_of(db, fn, *a):
 # ขั้นที่ 3: รอบบอกว่าส่งเข้าโปรแกรมจัดตารางแล้วหรือยัง (exported_*) รายงานผลของการส่ง และข้อความของรอบที่คำนวณตอนอ่าน
 # (exported_text — เทอมของรอบเปิดอยู่หรือถูกปิดไว้ · Task 5 แก้รอบ 2) · ทาง ข.: amending_since (เปิดให้แก้กลางเทอมเมื่อไหร่)
 ROUND_KEYS = {"id", "year", "semester", "label", "status", "opened_at", "closed_at", "counts",
-              "exported_at", "exported_label", "export_report", "exported_text", "amending_since"}
+              "exported_at", "exported_label", "export_report", "exported_text", "amending_since", "running"}
 
 
 def test_preview_writes_nothing_and_requires_curriculum():

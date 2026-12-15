@@ -16,6 +16,8 @@ export default {
         surface: "var(--surface)",
         line: "var(--line)",
         line2: "var(--line2)",
+        field: "var(--field)",
+        "muted-chip": "var(--muted-chip)",
         ink: "var(--ink)",
         muted: "var(--muted)",
         brand: { DEFAULT: "var(--brand)", strong: "var(--brand-strong)", soft: "var(--brand-soft)" },

@@ -83,7 +83,7 @@ export function AppShell<K extends string>(props: Props<K>) {
                   type="button"
                   onClick={() => props.onTab?.(t.key)}
                   aria-current={on ? "page" : undefined}
-                  className={`shrink-0 whitespace-nowrap rounded-t-xl border border-b-0 px-4 py-2.5 text-[15px] leading-6 transition-colors sm:px-5 ${
+                  className={`shrink-0 whitespace-nowrap rounded-t-xl border border-b-0 focus-visible:outline-offset-[-3px] px-4 py-2.5 text-[15px] leading-6 transition-colors sm:px-5 ${
                     on ? "border-line bg-surface font-semibold text-ink" : "border-transparent text-muted hover:text-ink"
                   }`}
                 >

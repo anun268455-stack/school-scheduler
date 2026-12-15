@@ -354,7 +354,7 @@ export default function CurriculumPage(props: {
             <p className="mt-1 text-sm text-muted">หลักสูตรแก้ได้เฉพาะผู้ดูแลระบบ — ถ้าวิชา คาบ หรือห้องผิด ให้แจ้งผู้ดูแลระบบแก้ที่หลักสูตร</p>
           )}
           {locked && (
-            <p className="mt-1 text-sm text-muted">รอบอัตรากำลังของภาคเรียนนี้ปิดแล้ว หลักสูตรเก็บไว้เป็นหลักฐานย้อนหลัง แก้ไม่ได้อีก</p>
+            <p className="mt-1 text-sm text-muted">รอบอัตรากำลังของภาคเรียนนี้ปิดแล้ว หลักสูตรอ่านอย่างเดียวตอนนี้ — ผู้ดูแลระบบเปิดรอบให้แก้กลางเทอมได้ เมื่อภาคเรียนนี้เป็นภาคที่เปิดอยู่ในโปรแกรมจัดตาราง</p>
           )}
         </div>
         {terms !== null && term && <TermPicker admin={admin} term={term} choices={choices} onPick={pickTerm} disabled={saving} />}

@@ -6,6 +6,7 @@ import { canManageRegistry, parseSession, type Session } from "./auth";
 import CodesPage from "./pages/CodesPage";
 import type { SeedResult } from "./curriculum";
 import { loadSeedSummary, saveSeedSummary } from "./curriculumApi";
+import { headDrafts } from "./drafts";
 import CurriculumPage from "./pages/CurriculumPage";
 import HeadFillPage from "./pages/HeadFillPage";
 import LoginPage from "./pages/LoginPage";
@@ -99,6 +100,7 @@ export default function App() {
 
   useEffect(() => {
     setSessionExpiredHandler((message) => {
+      headDrafts.clear(); // ร่างครูที่ยังไม่บันทึกของหน้ากลุ่ม — คนที่ใส่รหัสเข้าต่อไม่ต้องเห็นของคนก่อน
       setSession(null);
       setChecking(false);
       setNotice(message);
@@ -153,6 +155,7 @@ export default function App() {
     }
     clearSession();
     keepSeedSummary(null); // เครื่องห้องพักครูใช้ร่วมกัน — คนถัดไปไม่ต้องเห็นของคนก่อน
+    headDrafts.clear(); // ร่างครูที่ยังไม่บันทึกของหน้ากลุ่ม (อยู่รอดการเปลี่ยนแท็บ แต่ไม่รอดการออกจากระบบ)
     setPage(null); // ล็อกอินครั้งหน้าเริ่มที่หน้าแรกของบทบาทเสมอ
     setCurriculumFocus(null);
     setDeptView(null);

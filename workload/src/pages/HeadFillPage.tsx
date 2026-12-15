@@ -5,6 +5,7 @@ import type { AxiosError } from "axios";
 import { apiErrorText, listDepartments, listTeachers } from "../api";
 import { departmentName, roomRange, SET_KIND_TEXT, thaiDateTime } from "../curriculum";
 import { listRooms } from "../curriculumApi";
+import { draftRowIds, enterRound, headDrafts, releaseDrafts, roundDrafts, settleDrafts, updateDraft } from "../drafts";
 import {
   bulkConfirmTargets, changeRow, deptStatusLabel, deptStatusTone, editState, fillLevels, fillProgress, filterOptions, filterRows,
   groupBySubject, loadBars, optionState, optionTeacherPatch, refreshDue, releasePending, retryFields, rowPatch, rowState,
@@ -225,20 +226,35 @@ export default function HeadFillPage(props: {
     (id: number, patch: RowPatch) => write(() => updateRow(id, patch), (r) => upsertRows([r])),
     [write, upsertRows],
   );
-  // แถวที่มีร่างครูยังไม่บันทึก (RowItem บอกขึ้นมา) — "ยืนยันแถวที่เลือก" ข้ามแถวเหล่านี้ · กล่องยืนยันการส่งบอกจำนวน
-  // ร่างอยู่ในแถว แถวที่ถูกถอด (พับการ์ด/กรองออก) ร่างหายไปด้วย จึงถอนออกจากชุดนี้ตอนถอดแถว
-  const [drafts, setDrafts] = useState<ReadonlySet<number>>(() => new Set());
-  const onDraft = useCallback((id: number, on: boolean) => {
-    setDrafts((cur) => {
-      if (cur.has(id) === on) return cur;
-      const next = new Set(cur);
-      if (on) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
+  // ---- ร่างครู (ค่าที่ค้างของแถว: ครูที่เลือกแต่ยังไม่กดบันทึกครู · คาบคู่ที่บันทึกไม่สำเร็จ) ----
+  // อยู่ในที่เก็บร่างของเว็บ (drafts.ts) ไม่ใช่ใน state ของแถวหรือของหน้า: แถวถูกถอดเมื่อพับการ์ด/ตัวกรองหรือคำค้นตัดออก และทั้งหน้า
+  // ถูกถอดเมื่อไปแท็บอื่น — กลับมาแล้วแถวแสดงร่างเดิม · หน้าของรอบอื่น/ออกจากระบบ/โหลดหน้าใหม่ = ร่างหาย
+  // ฟังที่เก็บด้วย state ธรรมดา (ไม่ใช่ useSyncExternalStore ที่วาดแยกรอบทันที) ให้ร่างที่เปลี่ยนวาดรอบเดียวกับแถวที่เซิร์ฟเวอร์ตอบ —
+  // บันทึกครูสำเร็จ/ใส่ครูหลายแถว: ร่างถูกปล่อยพร้อมแถวใหม่ ไม่มีเฟรมที่จอแสดงแถวเก่าโดยไม่มีร่างคั่น
+  const [book, setBook] = useState(() => headDrafts.get());
+  useEffect(() => {
+    const sync = () => setBook(headDrafts.get());
+    const off = headDrafts.subscribe(sync);
+    headDrafts.update((b) => enterRound(b, round.id));
+    sync();
+    return off;
+  }, [round.id]);
+  // รายการเปลี่ยน (โหลดใหม่ · แถวที่เซิร์ฟเวอร์ตอบหลังบันทึก) → ตัดร่างที่หมดอายุตาม settlePending ของทุกแถว รวมแถวที่ไม่อยู่บนจอ —
+  // ตัดแล้วไม่กลับมาแม้แถวกลับเป็นสถานะเดิมภายหลัง · ก่อนตัด ทุกที่ที่อ่านร่างตัดสินกับแถวล่าสุดเองอยู่แล้ว (ไม่มีเฟรมที่ร่างหมดอายุขึ้นจอ)
+  useEffect(() => {
+    if (items) headDrafts.update((b) => settleDrafts(b, round.id, items.rows));
+  }, [items, round.id]);
+  const pendings = useMemo(() => roundDrafts(book, round.id), [book, round.id]);
+  const onPending = useCallback(
+    (id: number, fn: (p: PendingEdit | null) => PendingEdit | null) => headDrafts.update((b) => updateDraft(b, round.id, id, fn)),
+    [round.id],
+  );
+  // แถวที่มีร่างครูยังไม่บันทึก — "ยืนยันแถวที่เลือก" ข้ามแถวเหล่านี้ · กล่องยืนยันการส่งบอกจำนวน
+  // นับจากที่เก็บร่างทุกแถวของรายการ รวมแถวที่ถูกถอด (พับการ์ด/กรองออก) — ร่างไม่ถูกถอนตอนถอดแถวแล้ว และกลับมาเมื่อแถวกลับขึ้นจอ
+  const drafts = useMemo(() => draftRowIds(book, round.id, items?.rows ?? []), [book, round.id, items]);
   // "ใส่ครูให้แถวที่เลือก" = เลือกครูโดยตั้งใจ ทับร่างของแถวเหล่านั้น — ล้างร่างทุกแถวที่ใส่สำเร็จ แม้แถวบนเซิร์ฟเวอร์ไม่เปลี่ยน
-  // (ใส่ครูคนเดิมให้แถวที่ยืนยันแล้ว ร่างจะไม่หมดอายุเอง แล้วจอแสดงร่างแทนครูที่เพิ่งใส่)
+  // (ใส่ครูคนเดิมให้แถวที่ยืนยันแล้ว ร่างจะไม่หมดอายุเอง แล้วจอแสดงร่างแทนครูที่เพิ่งใส่) · ปล่อยในที่เก็บ จึงรวมแถวที่ไม่อยู่บนจอ
+  // draftResets บอกแถวที่ร่างครูถูกแทน ให้แถวที่อยู่บนจอล้างข้อความผิดพลาดของร่างนั้น
   const [draftResets, setDraftResets] = useState<ReadonlyMap<number, number>>(() => new Map());
   const bulk = useCallback(
     (ids: number[], set: Pick<RowPatch, "teacher_id" | "confirmed">) =>
@@ -246,10 +262,14 @@ export default function HeadFillPage(props: {
         upsertRows(rows);
         onSelect(ids, false);
         if ("teacher_id" in set) {
-          setDraftResets((cur) => new Map([...cur, ...ids.map((id): [number, number] => [id, (cur.get(id) ?? 0) + 1])]));
+          const out = releaseDrafts(headDrafts.get(), round.id, ids, ["teacher_id"]);
+          headDrafts.update(() => out.book);
+          if (out.released.length > 0) {
+            setDraftResets((cur) => new Map([...cur, ...out.released.map((id): [number, number] => [id, (cur.get(id) ?? 0) + 1])]));
+          }
         }
       }),
-    [write, upsertRows, onSelect],
+    [write, upsertRows, onSelect, round.id],
   );
   const addTeacher = useCallback(
     (optionId: number, teacherId: number) =>
@@ -514,7 +534,8 @@ export default function HeadFillPage(props: {
                     save={saveRow}
                     bulk={bulk}
                     drafts={drafts}
-                    onDraft={onDraft}
+                    pendings={pendings}
+                    onPending={onPending}
                     draftResets={draftResets}
                     onCurriculum={openCurriculum}
                   />
@@ -701,7 +722,8 @@ function SubjectCard(props: {
   save: (id: number, patch: RowPatch) => Promise<string | null>;
   bulk: (ids: number[], set: Pick<RowPatch, "teacher_id" | "confirmed">) => Promise<string | null>;
   drafts: ReadonlySet<number>;
-  onDraft: (id: number, on: boolean) => void;
+  pendings: ReadonlyMap<number, PendingEdit>;
+  onPending: (id: number, fn: (p: PendingEdit | null) => PendingEdit | null) => void;
   draftResets: ReadonlyMap<number, number>;
   onCurriculum: (curriculumId: number) => void;
 }) {
@@ -760,7 +782,8 @@ function SubjectCard(props: {
             {props.rows.map((r) => (
               <RowItem key={r.id} row={r} editable={props.editable} selected={props.selected.has(r.id)}
                 onSelect={props.onSelect} kit={props.kit} save={props.save} curriculum={several && r.curriculum_name !== r.group_name}
-                onDraft={props.onDraft} draftReset={props.draftResets.get(r.id) ?? 0} />
+                pending={props.pendings.get(r.id) ?? null} onPending={props.onPending}
+                draftReset={props.draftResets.get(r.id) ?? 0} />
             ))}
           </ul>
           {hidden > 0 && (
@@ -869,40 +892,35 @@ const RowItem = memo(function RowItem(props: {
   save: (id: number, patch: RowPatch) => Promise<string | null>;
   /** บอกชื่อหลักสูตรของแถวใต้ชื่อห้อง (การ์ดที่รวมหลายหลักสูตร และชื่อหลักสูตรไม่ใช่ชื่อห้องเดียวกัน) */
   curriculum: boolean;
-  /** บอกหน้าว่าแถวนี้มี/ไม่มีร่างครูที่ยังไม่บันทึก */
-  onDraft: (id: number, on: boolean) => void;
-  /** เพิ่มขึ้นเมื่อ "ใส่ครูให้แถวที่เลือก" ใส่ครูให้แถวนี้สำเร็จ — ร่างครูของแถวถูกแทน */
+  /** ค่าที่ค้างของแถวจากที่เก็บร่างของหน้า (drafts.ts) — ตัวที่เก็บ ยังไม่ตัดสินกับแถวนี้ · อยู่รอดเมื่อแถวถูกถอดแล้วกลับขึ้นจอ */
+  pending: PendingEdit | null;
+  /** แก้ค่าที่ค้างของแถวในที่เก็บ — fn ได้ตัวล่าสุดในที่เก็บ · ใช้ได้แม้แถวถูกถอดไปแล้ว (บันทึกเสร็จหลังพับการ์ด → ปล่อยร่าง) */
+  onPending: (id: number, fn: (p: PendingEdit | null) => PendingEdit | null) => void;
+  /** เพิ่มขึ้นเมื่อ "ใส่ครูให้แถวที่เลือก" ใส่ครูให้แถวนี้สำเร็จขณะมีร่างครู — หน้าปล่อยร่างในที่เก็บแล้ว แถวล้างข้อความผิดพลาดของร่างนั้น */
   draftReset: number;
 }) {
-  const { row, kit, editable, onDraft } = props;
+  const { row, kit, editable, onPending } = props;
   // ค่าที่ค้างของแถว (round.ts): ครูที่เลือกแล้วแต่ยังไม่กดบันทึกครู (ร่าง) · คาบคู่ที่บันทึกไม่สำเร็จ — คงอยู่บนจอ ไม่ถูกแทนด้วย
   // ค่าจากเซิร์ฟเวอร์เงียบ ๆ แต่แต่ละช่องใช้ได้เฉพาะขณะที่แถวบนเซิร์ฟเวอร์ยังเป็นสถานะเดิมของช่องนั้น (settlePending) —
   // ยืนยัน/ใส่ครูทีละหลายแถวแล้วแถวเปลี่ยน จอต้องแสดงครูที่เซิร์ฟเวอร์ยืนยันจริง ไม่ใช่ร่างคู่กับ "ยืนยันแล้ว"
-  const [pending, setPending] = useState<PendingEdit | null>(null);
+  // ตัวค่าอยู่ในที่เก็บร่างของหน้า (props.pending / onPending) ไม่ใช่ state ของแถว — พับการ์ด/กรองออก/ไปแท็บอื่นแล้วกลับมา ร่างยังอยู่
   const [detail, setDetail] = useState<DetailForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
   const detailId = useId();
-  // ใส่ครูให้แถวที่เลือกสำเร็จ → ร่างครูของแถวนี้ถูกแทนด้วยครูที่เพิ่งใส่ (ระหว่างวาด ไม่มีเฟรมที่จอยังแสดงร่าง)
+  // ใส่ครูให้แถวที่เลือกสำเร็จ → หน้าปล่อยร่างครูของแถวนี้ในที่เก็บพร้อมแถวใหม่ (วาดรอบเดียวกัน ไม่มีเฟรมที่จอยังแสดงร่าง)
   // ข้อความผิดพลาดของร่างนั้น (บันทึกครูไม่สำเร็จ) หายไปด้วย กฎเดียวกับร่างที่หมดอายุข้างล่าง
   const [seenReset, setSeenReset] = useState(props.draftReset);
-  let held = pending;
   if (props.draftReset !== seenReset) {
     setSeenReset(props.draftReset);
-    if (pending && "teacher_id" in pending.values) {
-      held = releasePending(pending, ["teacher_id"]);
-      setPending(held);
-      if (!detail) setError(null);
-    }
-  }
-  // ปรับตามแถวใหม่ระหว่างวาด (ไม่ใช่ effect) — ไม่มีสักเฟรมที่จอแสดงค่าที่ค้างคู่กับสถานะของแถวใหม่
-  const live = settlePending(held, row);
-  if (live !== held) {
-    setPending(live);
-    // ข้อความผิดพลาดเป็นของค่าที่ค้างซึ่งหมดอายุแล้ว · ฟอร์มรายละเอียดที่เปิดอยู่เก็บข้อความของมันไว้
     if (!detail) setError(null);
   }
+  // ตัดสินค่าที่ค้างกับแถวล่าสุดระหว่างวาด (ไม่ใช่ effect) — ไม่มีสักเฟรมที่จอแสดงค่าที่ค้างคู่กับสถานะของแถวใหม่
+  // ตัวในที่เก็บถูกตัดตามหลังวาด (หน้าตัดทุกแถวเมื่อรายการเปลี่ยน — settleDrafts) ระหว่างนั้นตัวที่เก็บยังเป็นตัวก่อนตัด
+  const live = settlePending(props.pending, row);
+  // ข้อความผิดพลาดเป็นของค่าที่ค้างซึ่งหมดอายุแล้ว · ฟอร์มรายละเอียดที่เปิดอยู่เก็บข้อความของมันไว้
+  if (live !== props.pending && error !== null && !detail) setError(null);
 
   // teacher = ปุ่มบันทึกครู/Enter (เลือกครูเอง = ยืนยัน ในคำขอเดียว) · double = ช่องติ๊กคาบคู่ (บันทึกทันที ไม่แตะการยืนยัน)
   // · detail = ฟอร์มรายละเอียด · confirm = ปุ่มยืนยัน (ไม่แตะค่าที่ค้างอยู่)
@@ -912,7 +930,8 @@ const RowItem = memo(function RowItem(props: {
     const finish = () => {
       setError(null);
       if (from === "teacher" || from === "double") {
-        setPending((p) => releasePending(p, Object.keys(fields) as (keyof AutoFields)[]));
+        // ผ่านที่เก็บ: แถวถูกถอดระหว่างบันทึก (พับการ์ด/ไปแท็บอื่น) ร่างก็ยังถูกปล่อย ไม่ค้างกลับมาเมื่อแถวกลับขึ้นจอ
+        onPending(row.id, (p) => releasePending(p, Object.keys(fields) as (keyof AutoFields)[]));
       } else if (from === "detail") {
         setDetail(null);
       }
@@ -933,21 +952,15 @@ const RowItem = memo(function RowItem(props: {
   // change ของช่องครู/ช่องติ๊ก: ครูเป็นร่างเสมอ (ปุ่มลูกศร/อักษรที่หลุดมาไม่ยืนยันใคร — final-review C1) · คาบคู่บันทึกทันที
   const change = (values: AutoFields) => {
     const c = changeRow(live, row, values);
-    setPending(c.pending);
+    onPending(row.id, () => c.pending);
     if (c.save) void commit(c.save, "double");
   };
   const draft = teacherDraft(row, live);
-  const hasDraft = draft !== null;
-  useEffect(() => {
-    if (!hasDraft) return;
-    onDraft(row.id, true);
-    return () => onDraft(row.id, false);
-  }, [onDraft, row.id, hasDraft]);
   const saveTeacher = () => {
     if (draft && editable && !saving) void commit({ teacher_id: draft.teacher_id }, "teacher");
   };
   const cancelTeacher = () => {
-    setPending((p) => releasePending(settlePending(p, row), ["teacher_id"]));
+    onPending(row.id, (p) => releasePending(settlePending(p, row), ["teacher_id"]));
     setError(null);
   };
   const onTeacherKey = (e: KeyboardEvent<HTMLSelectElement>) => {
@@ -958,7 +971,7 @@ const RowItem = memo(function RowItem(props: {
     }
   };
   const discard = () => {
-    setPending(null);
+    onPending(row.id, () => null);
     setDetail(null);
     setError(null);
   };
@@ -1098,9 +1111,13 @@ const RowItem = memo(function RowItem(props: {
         </form>
       )}
 
-      {error && (
-        <div role="alert" className="col-span-3 flex flex-wrap items-center gap-2 text-[15px] text-bad lg:col-span-5" data-testid="row-error">
-          <span className="min-w-0 break-words">บันทึกไม่สำเร็จ: {error}</span>
+      {/* คาบคู่ที่บันทึกไม่สำเร็จยังค้างในที่เก็บร่าง แต่ข้อความผิดพลาดหายไปกับแถวที่ถูกถอด (พับการ์ด/กรองออก/ไปแท็บอื่นแล้วกลับมา)
+          — ยังต้องบอกว่าไม่ได้บันทึก ไม่งั้นช่องติ๊กดูเหมือนบันทึกแล้ว · ระหว่างบันทึกไม่บอก (ยังไม่รู้ผล) */}
+      {(error || (retry && !saving)) && (
+        <div role={error ? "alert" : "status"}
+          className={`col-span-3 flex flex-wrap items-center gap-2 text-[15px] lg:col-span-5 ${error ? "text-bad" : "text-warn"}`}
+          data-testid={error ? "row-error" : "row-unsaved"}>
+          <span className="min-w-0 break-words">{error ? `บันทึกไม่สำเร็จ: ${error}` : "คาบคู่ที่ติ๊กไว้ยังไม่ได้บันทึก"}</span>
           {hasPending && (
             <>
               {editable && retry && (
@@ -1192,7 +1209,7 @@ function TeacherSelect(props: {
   const extra = value !== null && (!kit.teachersReady || kit.teacherKind(value) !== "active");
   return (
     <div className={`picker relative flex min-h-[38px] w-full items-center rounded-lg border py-1.5 pl-3 pr-8 leading-6 ${
-      props.draft ? "border-brand bg-brand-soft" : "border-line bg-surface"} ${props.disabled ? "opacity-50" : ""}`}>
+      props.draft ? "border-brand bg-brand-soft" : "border-field bg-surface"} ${props.disabled ? "opacity-50" : ""}`}>
       <span aria-hidden className={`min-w-0 break-words ${value === null ? "text-muted" : "text-ink"}`}
         data-testid={props.testId ? `${props.testId}-name` : undefined}>
         {value === null ? props.empty : teacherText(value, kit)}

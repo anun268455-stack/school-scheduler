@@ -13,6 +13,7 @@ import json
 import re
 import sys
 
+from pathlib import Path
 import mock_api
 from wlcurriculum import ADMIN, HEAD, REQ, FakeCur, _call, _code, _patched, _state, _thai
 from wlopen import PLAN, POOLS, SCHED_SUBJECTS, _open, _rdb, _wl_teacher
@@ -558,6 +559,8 @@ def test_rounds_and_preview_say_the_term_already_exists():
             prev, _log = _run(db, mock_api.terms_preview, round_id=str(rnd["id"]))
             with _patched(_db_write_blocked=lambda: True):
                 blocked, _log = _run(db, mock_api.terms_rounds)
+        assert sum("ยังโหลดข้อมูลของโรงเรียนไม่สำเร็จ" in x for x in blocked[0]["reasons"]) == 1, blocked[0]["reasons"]   # เหตุ "ยังไม่โหลด" เหตุเดียว
+        assert blocked[0]["reasons"].count(mock_api.TERM_FROM_ROUND_BLOCKED) == 1, blocked[0]["reasons"]
         if terms:
             assert got[0]["usable"] is False and got[0]["reasons"] == want, got[0]
             assert prev["round"]["usable"] is False and prev["round"]["reasons"] == want, prev["round"]
@@ -628,6 +631,25 @@ def test_round_view_has_export_fields():
     for got in (listed[0], one):
         assert got["exported_label"] == "2/2569" and got["export_report"] == rep, got
         assert got["exported_at"] == "2026-11-17T09:00:00+00:00"
+
+
+def test_round_view_running_flag():
+    base = {"id": 1, "year": 2569, "semester": 2, "label": "2/2569", "status": "closed", "unconverted": [],
+            "opened_at": dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc), "closed_at": None}
+    run = {"year": 2569, "semester": 2, "label": "2/2569", "term_id": 5}
+    assert mock_api.wl_round_view(base, None, run)["running"] is True
+    assert mock_api.wl_round_view(base, None, {**run, "semester": 1})["running"] is False
+    assert mock_api.wl_round_view(base, None, {**run, "year": 2570})["running"] is False
+    assert mock_api.wl_round_view(base, None, None)["running"] is False
+    assert mock_api.wl_round_view(base)["running"] is False
+
+
+def test_close_text_and_history_limit():
+    src = Path(mock_api.__file__).read_text(encoding="utf8")
+    at = src.index("def wl_rounds_close(")
+    body = src[at:src.index("\n@app.", at)]
+    assert "จะแก้ไม่ได้ตลอดไป" not in body and "เปิดรอบให้แก้กลางเทอม" in body
+    assert mock_api.WL_PLAN_UPDATES_OF_ROUND_SQL.endswith("LIMIT 50"), mock_api.WL_PLAN_UPDATES_OF_ROUND_SQL
 
 
 if __name__ == "__main__":
