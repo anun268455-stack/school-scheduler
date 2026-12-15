@@ -559,6 +559,8 @@ def test_rounds_and_preview_say_the_term_already_exists():
             prev, _log = _run(db, mock_api.terms_preview, round_id=str(rnd["id"]))
             with _patched(_db_write_blocked=lambda: True):
                 blocked, _log = _run(db, mock_api.terms_rounds)
+        assert sum("ยังโหลดข้อมูลของโรงเรียนไม่สำเร็จ" in x for x in blocked[0]["reasons"]) == 1, blocked[0]["reasons"]   # เหตุ "ยังไม่โหลด" เหตุเดียว
+        assert blocked[0]["reasons"].count(mock_api.TERM_FROM_ROUND_BLOCKED) == 1, blocked[0]["reasons"]
         if terms:
             assert got[0]["usable"] is False and got[0]["reasons"] == want, got[0]
             assert prev["round"]["usable"] is False and prev["round"]["reasons"] == want, prev["round"]

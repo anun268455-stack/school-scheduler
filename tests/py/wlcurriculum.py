@@ -1239,14 +1239,19 @@ def test_moving_a_line_to_another_department_unconfirms_its_rows_and_reopens_the
     _filled_round(db, t, dept_status={1: "approved", 2: "submitted", 3: "returned"})
     ln = t["lines"][0]                                      # กลุ่ม 1 → 2
     other = t["lines"][1]
+    tids = [db.add("wl_teachers", sched_id=None, name=f"ครู {i}")["id"] for i in range(6)]
+    for tid, r in zip(tids, (x for x in db.tables["wl_rows"] if x["line_id"] == ln["id"])):
+        r["teacher_id"] = tid
+    teachers_before = [r["teacher_id"] for r in db.tables["wl_rows"] if r["line_id"] == ln["id"]]
     out = _call(db, ADMIN, mock_api.wl_curriculum_lines_update, ln["id"], REQ, body={"department_id": 2})
     assert out["department_id"] == 2
     assert _confirmed(db, ln["id"]) == [False] * 6          # ห้อง 6 ไม่ได้ยืนยันอยู่แล้ว
     assert _confirmed(db, other["id"]) == [True] * 6        # บรรทัดอื่นไม่แตะ
     assert _dstat(db) == {1: "approved", 2: "filling", 3: "returned"}
-    assert all(r["teacher_id"] is None for r in db.tables["wl_rows"])
+    assert [r["teacher_id"] for r in db.tables["wl_rows"] if r["line_id"] == ln["id"]] == teachers_before   # ครูอยู่ที่เดิม
+    assert all(tid is not None for tid in teachers_before)
     detail = db.tables["wl_curriculum_log"][-1]["detail"]
-    assert "ยกเลิกการยืนยัน 5 แถว" in detail and mock_api._wl_dept_text(2) in detail and "กลับเป็นกำลังกรอก" in detail, detail
+    assert "ยกเลิกการยืนยัน 5 แถวที่ย้ายไป" in detail and mock_api._wl_dept_text(2) in detail and "กลับเป็นกำลังกรอก" in detail, detail
     # กลุ่มใหม่ที่กำลังกรอก/ตีกลับคงเดิม
     _call(db, ADMIN, mock_api.wl_curriculum_lines_update, other["id"], REQ, body={"department_id": 3})
     assert _dstat(db) == {1: "approved", 2: "filling", 3: "returned"}
@@ -1273,11 +1278,14 @@ def test_moving_an_option_unconfirms_its_teachers_and_reopens_the_new_department
     oid = t["option"]["id"]
     _call(db, ADMIN, mock_api.wl_term_set_options_update, oid, REQ, {"department_id": 7})
     assert [r["confirmed"] for r in db.tables["wl_option_teachers"]] == [True] and _dstat(db) == {7: "approved", 4: "approved"}
+    otid = db.add("wl_teachers", sched_id=None, name="ครูตัวเลือก")["id"]
+    db.tables["wl_option_teachers"][0]["teacher_id"] = otid
     _call(db, ADMIN, mock_api.wl_term_set_options_update, oid, REQ, {"department_id": 4})
     assert [r["confirmed"] for r in db.tables["wl_option_teachers"]] == [False]
+    assert [r["teacher_id"] for r in db.tables["wl_option_teachers"]] == [otid]       # ครูอยู่ที่เดิม
     assert _dstat(db) == {7: "approved", 4: "filling"}
     detail = db.tables["wl_curriculum_log"][-1]["detail"]
-    assert "ยกเลิกการยืนยัน 1 ครู" in detail and "กลับเป็นกำลังกรอก" in detail, detail
+    assert "ยกเลิกการยืนยันครู 1 คนของตัวเลือกที่ย้ายไป" in detail and "กลับเป็นกำลังกรอก" in detail, detail
 
 
 def test_moving_a_line_or_option_while_preparing_or_without_a_round_touches_nothing_else():

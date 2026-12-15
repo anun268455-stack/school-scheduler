@@ -15535,12 +15535,14 @@ def _wl_move_effects(cur, rs: str | None, year: int, semester: int, old_dept: An
     cur.execute("UPDATE wl_dept_status SET status = 'filling' WHERE round_id = %s AND department_id = %s "
                 "AND status IN ('submitted','approved')", (rnd[0], new_dept))
     reopened = bool(cur.rowcount)
-    cur.execute(f"UPDATE {table} SET confirmed = false WHERE {key_col} = %s AND confirmed", (key_id,))
+    cur.execute(f"UPDATE {table} SET confirmed = false WHERE round_id = %s AND {key_col} = %s AND confirmed",
+                (rnd[0], key_id))
     n = cur.rowcount or 0
     dept = _wl_dept_text(new_dept)
     out = ""
     if n:
-        out += f" · ยกเลิกการยืนยัน {n:,} {what}ที่ย้ายไป{dept}"
+        out += (f" · ยกเลิกการยืนยัน {n:,} แถวที่ย้ายไป{dept}" if what == "แถว"
+                else f" · ยกเลิกการยืนยันครู {n:,} คนของตัวเลือกที่ย้ายไป{dept}")
     if reopened:
         out += f" · {dept} กลับเป็นกำลังกรอก"
     return out
@@ -16010,7 +16012,8 @@ def wl_curricula_seed(request: Request, body: Any = Body(None)) -> dict[str, Any
                 raise HTTPException(409, f"รอบอัตรากำลังภาคเรียน {label} เปิดให้กลุ่มสาระกรอกอยู่ แต่หลักสูตรที่จะตั้งต้นมี"
                                          f"บรรทัด/ตัวเลือกที่ไม่มีกลุ่มสาระ {nodept:,} รายการ — ถ้าไม่มีกลุ่มสาระ แถวของมันจะไม่มี"
                                          "หัวหน้ากลุ่มสาระคนไหนเห็นและไม่มีใครกรอก ให้ระบุกลุ่มสาระให้ครบก่อน "
-                                         "(ตั้งต้นก่อนเปิดรอบให้กรอก หรือแก้ทะเบียนวิชา)")
+                                         "(ถ้าคัดลอกมา ให้ตั้งกลุ่มสาระที่บรรทัด/ตัวเลือกของหลักสูตรภาคเรียนต้นทางก่อน "
+                                         "หรือเพิ่มบรรทัดทีละบรรทัด — บรรทัดใหม่ต้องมีกลุ่มสาระระหว่างที่รอบเปิดให้กรอก)")
         # สองคำขอตั้งต้นพร้อมกันผ่านด่านข้างบนได้ทั้งคู่ ฝั่งที่ช้ากว่าชน UNIQUE ของชื่อหลักสูตร/ห้อง → 409 เดียวกัน
         counts = _wl_unique_or_409(lambda: _wl_insert_plan(cur, year, semester, plan), taken)
         synced = _wl_after_curriculum_change(cur, year, semester, False)
@@ -18625,7 +18628,6 @@ def terms_rounds() -> list[dict[str, Any]]:
                 reasons = wl_export_reasons({"round": r}, r["year"], r["semester"])
             elif blocked:
                 reasons = _term_exists_reasons(existing, r["year"], r["semester"]) + \
-                    _term_running_reasons(existing, r["year"], r["semester"]) + \
                     wl_export_reasons(_wl_export_source(cur, r["id"]), r["year"], r["semester"]) + \
                     [TERM_FROM_ROUND_BLOCKED]
             else:
