@@ -39,3 +39,4 @@ frontend/src/**/*.js
 # worktrees สำหรับงานที่แยกออกมาทำ (ไม่ต้องเก็บเข้า repo)
 .worktrees/
 .superpowers/
+workload/tsconfig.tsbuildinfo

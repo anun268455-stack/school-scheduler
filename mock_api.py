@@ -16137,6 +16137,293 @@ def wl_curricula_seed(request: Request, body: Any = Body(None)) -> dict[str, Any
                 "imported": imported, "unconverted": unconverted}
 
 
+# ── นำเข้าหลักสูตร: จากไฟล์ Excel (หน้าเว็บแปลงเป็น JSON) หรือดึงบางหลักสูตรจากภาคเรียนอื่น ─────────────
+# ต่างจาก seed: ใส่เพิ่มในภาคเรียนที่มีหลักสูตรอยู่แล้วได้ และเลือกเฉพาะบางหลักสูตรได้ · ไม่ลบ/ไม่แก้ของเดิมเลย
+# ทุกครั้งตอบตัวอย่างก่อน (confirm=false) · ปัญหาที่ต้องแก้ก่อน (problems) ทำให้กดยืนยันไม่ได้ · ข้อสังเกต (warnings) ไม่กัน
+# วิชาที่รหัสไม่มีในทะเบียน = สร้างวิชาใหม่ในทะเบียนของเว็บนี้ (ผู้ใช้ขอ) · ไม่แตะ SUBJECTS ของโปรแกรมจัดตาราง
+WL_IMPORT_FIELDS: frozenset[str] = frozenset(
+    {"year", "semester", "source", "plans", "from_year", "from_semester", "names", "with_rooms", "confirm"})
+WL_IMPORT_MAX_PLANS: int = 200
+WL_IMPORT_MAX_LINES: int = 6000
+WL_IMPORT_SHOW: int = 40
+_WL_KIND_WORDS: dict[str, str] = {
+    "basic": "basic", "พื้นฐาน": "basic", "รายวิชาพื้นฐาน": "basic",
+    "additional": "additional", "เพิ่มเติม": "additional", "รายวิชาเพิ่มเติม": "additional",
+    "activity": "activity", "กิจกรรม": "activity", "กิจกรรมพัฒนาผู้เรียน": "activity"}
+_WL_DEPT_PREFIX_RE = _re.compile(r"^(กลุ่มสาระการเรียนรู้|กลุ่มสาระ)")
+
+
+def _wl_room_key(name: Any) -> str:
+    """"ม.4/1" "ม. 4/1" "4/1" → "4/1" · ใช้จับคู่ชื่อห้องในไฟล์กับห้องของโปรแกรมจัดตาราง"""
+    return _WL_GRADE_PREFIX_RE.sub("", _re.sub(r"\s+", "", str(name or "")))
+
+
+def _wl_dept_key(name: Any) -> str:
+    return _WL_DEPT_PREFIX_RE.sub("", _re.sub(r"\s+", "", str(name or "")))
+
+
+def wl_match_department(text: Any, departments: list[dict[str, Any]]) -> tuple[int | None, str | None]:
+    """(รหัสกลุ่มสาระ, ปัญหา) จากชื่อที่พิมพ์ · ว่าง = (None, None) · ตรงพอดีก่อน แล้วจึงชื่อที่มีอีกฝั่งอยู่ข้างใน (ต้องเหลือตัวเดียว)"""
+    key = _wl_dept_key(text)
+    if not key:
+        return None, None
+    exact = [d["id"] for d in departments if _wl_dept_key(d.get("name")) == key]
+    if len(exact) == 1:
+        return exact[0], None
+    near = [d["id"] for d in departments
+            if (k := _wl_dept_key(d.get("name"))) and (key in k or k in key)]
+    if len(near) == 1:
+        return near[0], None
+    if not near:
+        return None, f"ไม่พบกลุ่มสาระ \"{str(text).strip()}\""
+    return None, f"ชื่อกลุ่มสาระ \"{str(text).strip()}\" ตรงกับหลายกลุ่ม ให้พิมพ์ชื่อเต็ม"
+
+
+def _wl_import_number(v: Any) -> Any:
+    """ตัวเลขจากไฟล์: รับทั้งตัวเลขและข้อความตัวเลข ("1.5") · ว่าง = None · อื่น ๆ คืนค่าเดิมให้ตัวตรวจฟ้อง"""
+    if isinstance(v, str):
+        t = v.strip()
+        if not t:
+            return None
+        try:
+            f = float(t)
+        except ValueError:
+            return v
+        return int(f) if f.is_integer() else f
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    return v
+
+
+def wl_import_build(plans_in: Any, *, group_names: dict[Any, str], departments: list[dict[str, Any]],
+                    registry: dict[str, list[dict[str, Any]]], existing_names: set[str],
+                    taken_groups: dict[int, str], round_status: str | None,
+                    from_term: bool = False) -> dict[str, Any]:
+    """ตรวจและแปลงหลักสูตรที่จะนำเข้า (ฟังก์ชันล้วน ไม่แตะฐานข้อมูล)
+
+    plans_in: [{name, level?, rooms: [ชื่อห้อง] | group_ids: [id], lines: [{code, name, credits, weekly, kind,
+    department | department_id, subject_id?}]}] · from_term=True = มาจากหลักสูตรในเว็บนี้ (ใช้ group_ids/department_id ตรง ๆ)
+    คืน {plan, new_subjects, problems, warnings, summary} · plan อยู่ในรูปที่ _wl_insert_plan รับ (บรรทัดของวิชาใหม่ยังไม่มี
+    subject_id — ผู้เรียกใส่หลังสร้างวิชา)
+    """
+    problems: list[str] = []
+    warnings: list[str] = []
+    if not isinstance(plans_in, list) or not plans_in:
+        return {"plan": {"curricula": [], "sets": []}, "new_subjects": [], "summary": [],
+                "problems": ["ไม่มีหลักสูตรให้นำเข้า"], "warnings": []}
+    if len(plans_in) > WL_IMPORT_MAX_PLANS:
+        problems.append(f"นำเข้าได้ครั้งละไม่เกิน {WL_IMPORT_MAX_PLANS:,} หลักสูตร")
+        plans_in = plans_in[:WL_IMPORT_MAX_PLANS]
+    room_index: dict[str, list[int]] = {}
+    for gid, gname in group_names.items():
+        room_index.setdefault(_wl_room_key(gname), []).append(gid)
+    dept_ids = {d["id"] for d in departments}
+    seen_names: set[str] = set()
+    room_owner: dict[int, str] = {}
+    new_subjects: dict[str, dict[str, Any]] = {}
+    curricula: list[dict[str, Any]] = []
+    summary: list[dict[str, Any]] = []
+    total_lines = 0
+    for i, p in enumerate(plans_in, 1):
+        if not isinstance(p, dict):
+            problems.append(f"หลักสูตรลำดับที่ {i}: รูปแบบข้อมูลไม่ถูกต้อง")
+            continue
+        name = str(p.get("name") or "").strip()
+        where = f"หลักสูตร {name}" if name else f"หลักสูตรลำดับที่ {i}"
+        if not name or "\x00" in name or _wl_utf8(name) is None:
+            problems.append(f"{where}: ต้องมีชื่อหลักสูตร")
+            continue
+        if name in seen_names:
+            problems.append(f"{where}: ชื่อซ้ำกับหลักสูตรอื่นในไฟล์ (ชื่อหลักสูตรต้องไม่ซ้ำกัน)")
+        seen_names.add(name)
+        if name in existing_names:
+            problems.append(f"{where}: ภาคเรียนนี้มีหลักสูตรชื่อนี้อยู่แล้ว — เปลี่ยนชื่อในไฟล์ หรือลบหลักสูตรเดิมในเว็บก่อน")
+        gids: list[int] = []
+        if from_term:
+            gids = [g for g in (p.get("group_ids") or []) if isinstance(g, int)]
+        else:
+            rooms = p.get("rooms") or []
+            if not isinstance(rooms, list):
+                rooms = []
+            for r in rooms:
+                hits = room_index.get(_wl_room_key(r), [])
+                if not _wl_room_key(r):
+                    continue
+                if len(hits) != 1:
+                    problems.append(f"{where}: " + (f"ไม่พบห้อง {str(r).strip()} ในโปรแกรมจัดตาราง" if not hits else
+                                                    f"ชื่อห้อง {str(r).strip()} ตรงกับหลายห้องในโปรแกรมจัดตาราง"))
+                    continue
+                gids.append(hits[0])
+        gids = list(dict.fromkeys(gids))
+        for g in gids:
+            label = _wl_group_label(g, group_names)
+            if g in taken_groups:
+                problems.append(f"{where}: ห้อง {label} อยู่ในหลักสูตร {taken_groups[g]} ของภาคเรียนนี้แล้ว "
+                                "(ห้องหนึ่งอยู่ได้หลักสูตรเดียวต่อภาคเรียน)")
+            elif g in room_owner:
+                problems.append(f"{where}: ห้อง {label} ซ้ำกับหลักสูตร {room_owner[g]} ในไฟล์")
+            else:
+                room_owner[g] = name
+        if not gids:
+            warnings.append(f"{where}: ยังไม่มีห้องเรียน (ใส่ห้องในเว็บภายหลังได้ — ไม่มีห้องจะยังไม่เกิดแถวในรอบอัตรากำลัง)")
+        level = str(p.get("level") or "").strip() or None
+        if level is None:
+            levels = {wl_level_of(group_names.get(g)) for g in gids} - {None}
+            level = levels.pop() if len(levels) == 1 else None
+        lines_in = p.get("lines") or []
+        if not isinstance(lines_in, list):
+            lines_in = []
+        if not lines_in:
+            warnings.append(f"{where}: ไม่มีรายวิชา")
+        total_lines += len(lines_in)
+        lines: list[dict[str, Any]] = []
+        new_here: list[str] = []
+        for j, ln in enumerate(lines_in, 1):
+            if not isinstance(ln, dict):
+                problems.append(f"{where} แถวที่ {j}: รูปแบบข้อมูลไม่ถูกต้อง")
+                continue
+            code = str(ln.get("code") or "").strip()
+            lname = str(ln.get("name") or "").strip()
+            at = f"{where} วิชา {code or lname or f'แถวที่ {j}'}"
+            if not code or "\x00" in code + lname or _wl_utf8(code + lname) is None:
+                problems.append(f"{at}: ต้องมีรหัสวิชา")
+                continue
+            weekly = _wl_import_number(ln.get("weekly"))
+            if type(weekly) is not int or not 0 <= weekly <= WL_WEEKLY_MAX:
+                problems.append(f"{at}: คาบ/สัปดาห์ต้องเป็นจำนวนเต็ม 0–{WL_WEEKLY_MAX}")
+                continue
+            credits = _wl_import_number(ln.get("credits"))
+            if credits is not None and (isinstance(credits, bool) or not isinstance(credits, (int, float))
+                                        or not 0 <= credits <= WL_CREDITS_MAX):
+                problems.append(f"{at}: หน่วยกิตต้องเป็นตัวเลข 0–{WL_CREDITS_MAX} หรือว่าง")
+                continue
+            hits = [] if from_term and ln.get("subject_id") is None and code not in registry else registry.get(code, [])
+            if len(hits) > 1:
+                problems.append(f"{at}: รหัสนี้มีในทะเบียนวิชา {len(hits)} วิชา ให้แก้ทะเบียนให้ไม่ซ้ำก่อน")
+                continue
+            hit = hits[0] if hits else None
+            if from_term:
+                dept = ln.get("department_id") if ln.get("department_id") in dept_ids else None
+            else:
+                dept, bad = wl_match_department(ln.get("department"), departments)
+                if bad:
+                    problems.append(f"{at}: {bad}")
+                    continue
+            if dept is None and hit:
+                dept = hit["department_id"]
+            if dept is None:
+                if round_status == "filling":
+                    problems.append(f"{at}: ต้องระบุกลุ่มสาระ เพราะรอบอัตรากำลังภาคเรียนนี้เปิดให้กลุ่มสาระกรอกอยู่")
+                    continue
+                warnings.append(f"{at}: ยังไม่มีกลุ่มสาระ")
+            kind_text = str(ln.get("kind") or "").strip()
+            if kind_text:
+                kind = _WL_KIND_WORDS.get(_re.sub(r"\s+", "", kind_text))
+                if kind is None:
+                    problems.append(f"{at}: ประเภทต้องเป็น พื้นฐาน เพิ่มเติม หรือ กิจกรรม")
+                    continue
+            else:
+                kind = wl_kind_from_code(code, bool(hit and hit["is_activity"]))
+            if hit is None and not lname:
+                problems.append(f"{at}: ต้องมีชื่อวิชา เพราะรหัสนี้ยังไม่มีในทะเบียนวิชา")
+                continue
+            if hit is None and not from_term:
+                ns = new_subjects.get(code)
+                if ns is None:
+                    new_subjects[code] = {"code": code, "name": lname, "department_id": dept,
+                                          "is_activity": kind == "activity"}
+                    new_here.append(code)
+                elif ns["name"] != lname:
+                    warnings.append(f"{at}: ชื่อไม่ตรงกับแถวอื่นที่ใช้รหัสเดียวกัน (\"{ns['name']}\") "
+                                    "— วิชาใหม่ในทะเบียนใช้ชื่อแรก")
+            lines.append({"subject_id": hit["id"] if hit else None, "code": code, "name": lname or hit["name"],
+                          "credits": credits, "weekly": weekly, "kind": kind, "department_id": dept,
+                          "sort": len(lines) + 1})
+        curricula.append({"name": name, "level": level, "note": str(p.get("note") or "").strip(),
+                          "group_ids": gids, "lines": lines})
+        summary.append({"name": name, "level": level, "rooms": _wl_rooms_text(gids, group_names),
+                        "lines": len(lines), "weekly": sum(x["weekly"] for x in lines), "new_subjects": len(new_here)})
+    if total_lines > WL_IMPORT_MAX_LINES:
+        problems.append(f"นำเข้าได้ครั้งละไม่เกิน {WL_IMPORT_MAX_LINES:,} รายวิชา")
+    return {"plan": {"curricula": curricula, "sets": []}, "new_subjects": list(new_subjects.values()),
+            "summary": summary, "problems": problems, "warnings": warnings}
+
+
+@app.post("/api/workload/curricula/import")
+def wl_curricula_import(request: Request, body: Any = Body(None)) -> dict[str, Any]:
+    """นำเข้าหลักสูตรเพิ่มในภาคเรียน · source "file" = plans จากไฟล์ Excel · "term" = ดึงหลักสูตรตามชื่อ (names)
+    จากภาคเรียน from_year/from_semester (with_rooms=false = ไม่เอาห้องมา) · confirm=false = ตัวอย่างอย่างเดียว ไม่เขียนอะไร
+    ลำดับล็อกเหมือน seed: ล็อกทะเบียนก่อน (สร้างวิชาใหม่ได้) แล้วแถวรอบของภาคเรียน"""
+    with _wl_db() as cur:
+        _wl_registry_lock(cur)
+        sess = wl_require_admin(request, cur)
+        f = wl_clean_fields(body, WL_IMPORT_FIELDS)
+        year, semester = _wl_term_args(f.get("year"), f.get("semester"))
+        source = f.get("source")
+        if source not in ("file", "term"):
+            raise HTTPException(400, "ช่อง source ต้องเป็น file (จากไฟล์ Excel) หรือ term (จากภาคเรียนอื่น)")
+        confirm = f.get("confirm", False) is True
+        label = term_label(year, semester)
+        rs = _wl_refuse_locked(cur, year, semester)
+        names = _wl_group_names()
+        current = wl_curriculum_view(cur, year, semester)
+        existing = {c["name"] for c in current["curricula"]}
+        taken = {g: c["name"] for c in current["curricula"] for g in c["group_ids"]}
+        if source == "file":
+            plans_in, what = f.get("plans"), "จากไฟล์ Excel"
+        else:
+            fy, fs = _wl_term_args(f.get("from_year"), f.get("from_semester"), "ต้นทาง")
+            if (fy, fs) == (year, semester):
+                raise HTTPException(400, "ดึงหลักสูตรจากภาคเรียนเดียวกันไม่ได้ เลือกภาคเรียนต้นทางอื่น")
+            want = f.get("names")
+            if not isinstance(want, list) or not want or not all(isinstance(n, str) for n in want):
+                raise HTTPException(400, "เลือกหลักสูตรที่จะดึงอย่างน้อยหนึ่งหลักสูตร")
+            src = {c["name"]: c for c in wl_curriculum_view(cur, fy, fs)["curricula"]}
+            missing = [n for n in want if n not in src]
+            if missing:
+                raise HTTPException(404, f"ภาคเรียน {term_label(fy, fs)} ไม่มีหลักสูตร {', '.join(missing)}")
+            with_rooms = f.get("with_rooms", True) is not False
+            plans_in = [{"name": c["name"], "level": c["level"], "note": c["note"],
+                         "group_ids": list(c["group_ids"]) if with_rooms else [],
+                         "lines": [dict(ln) for ln in c["lines"]]}
+                        for c in (src[n] for n in dict.fromkeys(want))]
+            what = f"โดยดึงจากภาคเรียน {term_label(fy, fs)}" + ("" if with_rooms else " (ไม่เอาห้องมา)")
+        built = wl_import_build(plans_in, group_names=names, departments=list(DEPARTMENTS),
+                                registry=_wl_registry_by_code(cur), existing_names=existing, taken_groups=taken,
+                                round_status=rs, from_term=source == "term")
+        plan = built["plan"]
+        counts = {"curricula": len(plan["curricula"]), "lines": sum(len(c["lines"]) for c in plan["curricula"]),
+                  "groups": sum(len(c["group_ids"]) for c in plan["curricula"]),
+                  "new_subjects": len(built["new_subjects"])}
+        preview = {"year": year, "semester": semester, "label": label, "source": source, "counts": counts,
+                   "summary": built["summary"], "new_subjects": built["new_subjects"][:WL_IMPORT_SHOW * 5],
+                   "problems": built["problems"], "warnings": built["warnings"], "done": False}
+        if not confirm:
+            return preview
+        if built["problems"]:
+            raise HTTPException(409, f"ยังนำเข้าไม่ได้ มีเรื่องที่ต้องแก้ {len(built['problems']):,} ข้อ เช่น "
+                                     + " · ".join(built["problems"][:3]))
+        made: dict[str, int] = {}
+        for s in built["new_subjects"]:
+            vals = wl_check_subject({"code": s["code"], "name": s["name"], "department_id": s["department_id"],
+                                     "is_activity": s["is_activity"]}, True)
+            made[s["code"]] = _wl_insert_row(cur, "wl_subjects", _WL_SUBJECT_COLS, vals)["id"]
+        for c in plan["curricula"]:
+            for ln in c["lines"]:
+                if ln["subject_id"] is None and ln["code"] in made:
+                    ln["subject_id"] = made[ln["code"]]
+        taken_msg = (f"ภาคเรียน {label} เพิ่งมีหลักสูตรชื่อเดียวกันหรือห้องเดียวกันถูกเพิ่มเข้ามา "
+                     "โหลดหน้าใหม่แล้วลองอีกครั้ง")
+        _wl_unique_or_409(lambda: _wl_insert_plan(cur, year, semester, plan), taken_msg)
+        synced = _wl_after_curriculum_change(cur, year, semester, False)
+        detail = (f"นำเข้าหลักสูตรภาคเรียน {label} {what}: {counts['curricula']:,} หลักสูตร "
+                  f"{counts['lines']:,} บรรทัด ห้องเรียน {counts['groups']:,} ห้อง")
+        if made:
+            detail += f" · สร้างวิชาใหม่ในทะเบียน {len(made):,} วิชา"
+        _wl_log(cur, year, semester, sess, f"import.{source}", detail + _wl_sync_note(synced))
+        return {**preview, "done": True}
+
+
 @app.post("/api/workload/curricula")
 def wl_curricula_create(request: Request, body: Any = Body(None)) -> dict[str, Any]:
     with _wl_db() as cur:
