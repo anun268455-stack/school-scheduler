@@ -593,6 +593,8 @@ def _route_calls(db, ns):
             REQ, {"year": y, "semester": s, "name": "ใหม่", "group_ids": [8]})),
         "wl_curricula_update": (ADMIN, lambda: mock_api.wl_curricula_update(t["curriculum"]["id"], REQ, None, {"note": "x"})),
         "wl_curricula_delete": (ADMIN, lambda: mock_api.wl_curricula_delete(t["curriculum"]["id"], REQ, "1", None)),
+        "wl_curricula_delete_many": (ADMIN, lambda: mock_api.wl_curricula_delete_many(
+            REQ, {"year": y, "semester": s, "ids": [t["curriculum"]["id"]], "force": True})),
         "wl_curriculum_lines_create": (ADMIN, lambda: mock_api.wl_curriculum_lines_create(
             REQ, {"curriculum_id": t["curriculum"]["id"], "code": "ท21103", "weekly": 1})),
         "wl_curriculum_lines_update": (ADMIN, lambda: mock_api.wl_curriculum_lines_update(line["id"], REQ, None,

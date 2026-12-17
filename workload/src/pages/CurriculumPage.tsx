@@ -7,7 +7,7 @@ import {
   type Curriculum, type CurriculumLine, type LogEntry, type RefItem, type SeedResult, type SubjectHit, type Term,
   type TermSet, type TermSetOption,
 } from "../curriculum";
-import { forceConflictText, getCurricula, getCurriculumLog, listGroups, listTerms } from "../curriculumApi";
+import { deleteCurricula, forceConflictText, getCurricula, getCurriculumLog, listGroups, listTerms } from "../curriculumApi";
 import type { Department, WlSubject } from "../types";
 import { Button, Card, Chip, EmptyState, Notice, Segmented } from "../ui";
 import { useRegistryList } from "../useRegistryList";
@@ -306,7 +306,9 @@ export default function CurriculumPage(props: {
                   )}
                 </div>
               )}
-              <CurriculumGrid curricula={data.curricula} onOpen={openCurriculum} />
+              <CurriculumGrid curricula={data.curricula} onOpen={openCurriculum}
+                onDeleteMany={kit ? (ids, onError) => write((force) => deleteCurricula(kit.term.year, kit.term.semester, ids, force), onError) : undefined}
+                busy={saving} />
             </>
           )
         ) : tab === "sets" ? (
@@ -564,8 +566,18 @@ function roomsText(c: Curriculum): string {
   return c.group_ids.length === 0 ? "ยังไม่มีห้อง" : `${curriculumSummary(c).groups} (${formatNumber(c.group_ids.length)} ห้อง)`;
 }
 
-function CurriculumGrid(props: { curricula: Curriculum[]; onOpen: (id: number) => void }) {
+function CurriculumGrid(props: {
+  curricula: Curriculum[];
+  onOpen: (id: number) => void;
+  /** admin แก้ได้: เลือกหลายหลักสูตรแล้วลบทีเดียว */
+  onDeleteMany?: (ids: number[], onError: (message: string) => void) => Promise<boolean>;
+  busy?: boolean;
+}) {
   const [view, setViewState] = useState<ListView>(readView);
+  // โหมดเลือกเพื่อลบ: null = ปิด · ชุด id ที่ติ๊ก (กรองเฉพาะที่ยังมีอยู่ตอนวาด)
+  const [picking, setPicking] = useState<Set<number> | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [delError, setDelError] = useState<string | null>(null);
   const [find, setFind] = useState("");
   const [level, setLevel] = useState<string>("all");
   const findId = useId();
@@ -586,6 +598,33 @@ function CurriculumGrid(props: { curricula: Curriculum[]; onOpen: (id: number) =
     (g) => level === "all" || (g.level ?? "-") === level,
   );
   const count = shown.reduce((n, g) => n + g.curricula.length, 0);
+  const visibleIds = shown.flatMap((g) => g.curricula.map((c) => c.id));
+  const alive = new Set(props.curricula.map((c) => c.id));
+  const picked = picking ? [...picking].filter((id) => alive.has(id)) : [];
+  const toggle = (id: number) => {
+    if (!picking) return;
+    const next = new Set(picking);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicking(next);
+    setAsking(false);
+    setDelError(null);
+  };
+  const stopPicking = () => {
+    setPicking(null);
+    setAsking(false);
+    setDelError(null);
+  };
+  const removePicked = async () => {
+    if (!props.onDeleteMany || picked.length === 0) return;
+    setDelError(null);
+    if (await props.onDeleteMany(picked, setDelError)) stopPicking();
+  };
+  const pickBox = (c: Curriculum) =>
+    picking && (
+      <input type="checkbox" className="h-5 w-5 shrink-0" checked={picking.has(c.id)} onChange={() => toggle(c.id)}
+        aria-label={`เลือกหลักสูตร ${c.name} เพื่อลบ`} data-testid={`pick-${c.id}`} />
+    );
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end gap-3" data-testid="curriculum-toolbar">
@@ -608,7 +647,44 @@ function CurriculumGrid(props: { curricula: Curriculum[]; onOpen: (id: number) =
           onChange={setView}
           options={[{ value: "cards", label: "การ์ด" }, { value: "table", label: "ตาราง" }]}
         />
+        {props.onDeleteMany && !picking && (
+          <Button onClick={() => setPicking(new Set())} disabled={props.busy} data-testid="pick-start">ลบหลักสูตร</Button>
+        )}
       </div>
+      {picking && (
+        <div className="space-y-3 rounded-card border border-bad bg-surface p-4" data-testid="pick-bar">
+          <p className="font-semibold">ติ๊กหลักสูตรที่จะลบ — เลือกแล้ว {formatNumber(picked.length)} หลักสูตร</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => { setPicking(new Set([...picking, ...visibleIds])); setAsking(false); }} disabled={props.busy}>
+              เลือกทั้งหมดที่แสดง ({formatNumber(visibleIds.length)})
+            </Button>
+            <Button size="sm" onClick={() => { setPicking(new Set()); setAsking(false); }} disabled={props.busy || picked.length === 0}>
+              ล้างที่เลือก
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => setAsking(true)} disabled={props.busy || picked.length === 0}
+              data-testid="pick-delete">
+              ลบที่เลือก {formatNumber(picked.length)} หลักสูตร
+            </Button>
+            <Button size="sm" onClick={stopPicking} disabled={props.busy}>เสร็จ/ยกเลิก</Button>
+          </div>
+          {asking && picked.length > 0 && (
+            <div className="space-y-2 border-t border-line2 pt-3" role="alertdialog" aria-label="ยืนยันลบหลักสูตร">
+              <p>
+                ลบ {formatNumber(picked.length)} หลักสูตรพร้อมรายวิชาและห้องของมัน? กู้คืนไม่ได้ ·{" "}
+                {props.curricula.filter((c) => picked.includes(c.id)).slice(0, 6).map((c) => c.name).join(", ")}
+                {picked.length > 6 && ` และอีก ${formatNumber(picked.length - 6)} หลักสูตร`}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="danger" onClick={() => void removePicked()} disabled={props.busy} data-testid="pick-confirm">
+                  {props.busy ? "กำลังลบ..." : `ยืนยันลบ ${formatNumber(picked.length)} หลักสูตร`}
+                </Button>
+                <Button onClick={() => setAsking(false)} disabled={props.busy}>ไม่ลบ</Button>
+              </div>
+            </div>
+          )}
+          {delError && <p role="alert" className="text-[15px] text-bad">{delError}</p>}
+        </div>
+      )}
       {count === 0 ? (
         <p className="text-muted">
           ไม่พบหลักสูตรที่ตรงกับ “{find.trim()}”{level !== "all" ? ` ใน ${level}` : ""} ·{" "}
@@ -621,7 +697,7 @@ function CurriculumGrid(props: { curricula: Curriculum[]; onOpen: (id: number) =
               {g.level ?? "ไม่ระบุระดับชั้น"} <span className="font-normal text-muted">· {formatNumber(g.curricula.length)} หลักสูตร</span>
             </h3>
             {view === "table" ? (
-              <CurriculumTable curricula={g.curricula} onOpen={props.onOpen} />
+              <CurriculumTable curricula={g.curricula} onOpen={props.onOpen} pickBox={pickBox} />
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {g.curricula.map((c) => {
@@ -630,7 +706,8 @@ function CurriculumGrid(props: { curricula: Curriculum[]; onOpen: (id: number) =
                   return (
                     <Card as="article" key={c.id} className="flex flex-col" data-testid={`curriculum-${c.id}`}>
                       <div className="flex items-start justify-between gap-2">
-                        <h4 className="min-w-0 break-words text-lg font-semibold">{c.name}</h4>
+                        {pickBox(c)}
+                        <h4 className="min-w-0 flex-1 break-words text-lg font-semibold">{c.name}</h4>
                         {noDept > 0 && <Chip tone="warn">ไม่ระบุกลุ่มสาระ {noDept}</Chip>}
                       </div>
                       <p className="text-[15px] text-muted">ห้อง {roomsText(c)}</p>
@@ -654,7 +731,7 @@ function CurriculumGrid(props: { curricula: Curriculum[]; onOpen: (id: number) =
 }
 
 /** มุมมองตาราง: หลักสูตรละแถว ดูได้ทีละมาก ๆ · จอแคบเลื่อนตารางซ้ายขวาได้ */
-function CurriculumTable(props: { curricula: Curriculum[]; onOpen: (id: number) => void }) {
+function CurriculumTable(props: { curricula: Curriculum[]; onOpen: (id: number) => void; pickBox?: (c: Curriculum) => ReactNode }) {
   return (
     <Card pad={false} className="overflow-x-auto">
       <table className="w-full min-w-[40rem] text-left text-[15px]">
@@ -675,6 +752,7 @@ function CurriculumTable(props: { curricula: Curriculum[]; onOpen: (id: number) 
             return (
               <tr key={c.id} className="border-b border-line last:border-0" data-testid={`curriculum-row-${c.id}`}>
                 <td className="px-4 py-2 font-semibold">
+                  {props.pickBox && <span className="mr-2 inline-block align-middle">{props.pickBox(c)}</span>}
                   {c.name} {noDept > 0 && <Chip tone="warn">ไม่ระบุกลุ่มสาระ {noDept}</Chip>}
                 </td>
                 <td className={`px-3 py-2 ${c.group_ids.length === 0 ? "text-muted" : ""}`}>{roomsText(c)}</td>
