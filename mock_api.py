@@ -827,6 +827,47 @@ def _slot_teachers(slot: dict[str, Any]) -> set[int]:
     # the activity, not to one classroom, so the same names sit on every slot
     # of it. They are busy for that hour once; see _same_activity.
     out |= {t for t in (slot.get("activity_teacher_ids") or []) if t}
+    # ครูสอนร่วมเพิ่ม (คนที่สองเป็นต้นไป) — อยู่ในห้องเหมือนครูสอนร่วมคนแรก
+    out |= {t for t in (slot.get("more_co_teacher_ids") or []) if type(t) is int and t}
+    out |= _elective_option_teachers(slot)
+    # ตารางติดตาม — ผู้ติดตามไม่ว่างทุกคาบที่ครูต้นแบบอยู่ (ไม่ได้เขียนลงคาบ จึงไม่ขึ้นในตารางนักเรียน)
+    if _FOLLOW_ANY():
+        out |= {f for t in tuple(out) for f in _followers_of(t)}
+    return out
+
+
+# ── ตารางติดตาม: ผู้ติดตาม (เช่น รองผู้อำนวยการ) ใช้ตารางของครูต้นแบบหนึ่งคน ──────────────
+# เก็บที่ครู: follows_teacher_id · แคชกลับด้าน (ครูต้นแบบ → ผู้ติดตาม) ผูกกับรายการ TEACHERS ปัจจุบัน
+# และตัวนับรุ่นที่ route ตั้งค่าเพิ่ม — _slot_teachers ถูกเรียกในลูปของตัวจัดตาราง จึงห้ามไล่รายชื่อทุกครั้ง
+_FOLLOW_GEN = [0]
+_FOLLOW_CACHE: dict[str, Any] = {"key": None, "map": {}}
+
+
+def _follow_map() -> dict[int, set[int]]:
+    key = (id(TEACHERS), len(TEACHERS), _FOLLOW_GEN[0])
+    if _FOLLOW_CACHE["key"] != key:
+        m: dict[int, set[int]] = {}
+        for t in TEACHERS:
+            tgt = t.get("follows_teacher_id")
+            if type(tgt) is int and tgt and tgt != t.get("id"):
+                m.setdefault(tgt, set()).add(t["id"])
+        _FOLLOW_CACHE["key"], _FOLLOW_CACHE["map"] = key, m
+    return _FOLLOW_CACHE["map"]
+
+
+def _FOLLOW_ANY() -> bool:
+    return bool(_follow_map())
+
+
+def _followers_of(tid: Any) -> set[int]:
+    return _follow_map().get(tid, set())
+
+
+def _slot_own_teachers(slot: dict[str, Any]) -> set[int]:
+    """ครูที่สอนคาบนี้จริง (ไม่รวมผู้ติดตาม) — ใช้ตอนตรวจว่าผู้ติดตามมีคาบของตัวเองชนไหม"""
+    out = {t for t in (slot.get("teacher_id"), slot.get("co_teacher_id")) if t}
+    out |= {t for t in (slot.get("activity_teacher_ids") or []) if t}
+    out |= {t for t in (slot.get("more_co_teacher_ids") or []) if type(t) is int and t}
     return out | _elective_option_teachers(slot)
 
 
@@ -4046,6 +4087,8 @@ def _solve_greedy_run(body: dict[str, Any]) -> dict[str, Any]:
         if co and co != req["teacher_id"]:
             slot["co_teacher_id"] = co
             slot["co_teacher_name"] = (t_map.get(co) or {}).get("name")
+        if req.get("more_co_teacher_ids"):
+            slot["more_co_teacher_ids"] = list(req["more_co_teacher_ids"])
         if rid:
             for b in cell_buckets(req["group_id"], period):
                 room_busy.add((rid, day, b))
@@ -4178,15 +4221,27 @@ def _solve_greedy_run(body: dict[str, Any]) -> dict[str, Any]:
         co = req.get("co_teacher_id")
         return co if co and co != req.get("teacher_id") else None
 
+    def extras_of(req: dict) -> list[int]:
+        """ครูสอนร่วมเพิ่ม + ผู้ติดตามของทุกคนในห้อง (ตารางติดตาม) — ต้องว่างด้วย ไม่นับเป็นคาบของห้อง"""
+        main = [t for t in (req.get("teacher_id"), co_of(req)) if t]
+        more = [t for t in (req.get("more_co_teacher_ids") or []) if type(t) is int and t and t not in main]
+        fol = {f for t in main + more for f in _followers_of(t)} - set(main) - set(more)
+        return more + sorted(fol)
+
     def pair_free(req: dict, day: int, period: int) -> bool:
         """Both of them must be free — the lesson puts both in the room."""
         co = co_of(req)
-        return co is None or teacher_free(co, day, req["group_id"], period)
+        if co is not None and not teacher_free(co, day, req["group_id"], period):
+            return False
+        return all(teacher_free(t, day, req["group_id"], period) for t in extras_of(req))
 
     def book_pair(req: dict, day: int, period: int) -> None:
         co = co_of(req)
         if co is not None:
             book(co, req["group_id"], day, period)
+        for t in extras_of(req):
+            for b in cell_buckets(req["group_id"], period):
+                teacher_busy.add((t, day, b))
 
     # How many of this class's five days already have a lesson in this period.
     # Used to spread a class's lessons across its periods: without it the slack
@@ -8985,6 +9040,16 @@ def _purge_teacher(tid: int) -> dict[str, int]:
             row["co_teacher_id"] = None
             row.pop("co_teacher_name", None)
             co += 1
+    # ครูสอนร่วมเพิ่ม และตารางติดตามที่ชี้ถึงครูคนนี้
+    for row in (*SLOTS, *REQUIREMENTS):
+        more = row.get("more_co_teacher_ids") or []
+        if tid in more:
+            row["more_co_teacher_ids"] = [x for x in more if x != tid]
+            co += 1
+    for t in TEACHERS:
+        if t.get("follows_teacher_id") == tid:
+            t["follows_teacher_id"] = None
+    _FOLLOW_GEN[0] += 1
     # ครูผู้ดูแลคาบกิจกรรม — ลูกเสือ, ชุมนุม. Their hour is still busy for
     # everyone else on the roster; only this name comes off.
     roster = 0
@@ -9547,6 +9612,9 @@ def create_teacher(body: dict[str, Any]):
 @app.put("/api/teachers/{i}")
 def update_teacher(i: int, body: dict[str, Any]):
     body = _body_with_active(body)
+    if isinstance(body, dict) and "follows_teacher_id" in body:
+        # ตั้ง/ยกเลิกตารางติดตามผ่าน PUT /api/teachers/{id}/follow เท่านั้น (ต้องตรวจคาบชนก่อน)
+        body = {k: v for k, v in body.items() if k != "follows_teacher_id"}
     for t in TEACHERS:
         if t["id"] == i:
             t.update(body)
@@ -9978,6 +10046,8 @@ def create_req(body: dict[str, Any]):
         raise HTTPException(400, refusal)
     for k in _DERIVED_REQ_KEYS:
         body.pop(k, None)
+    # ครูสอนร่วมเพิ่มต้องผ่าน /requirements/{id}/more-coteachers (ตรวจคาบชนและแปะลงคาบที่จัดแล้ว)
+    body.pop("more_co_teacher_ids", None)
     body["id"] = _next("requirement")
     REQUIREMENTS.append(body)
     return body
@@ -10186,6 +10256,118 @@ def coteach(body: dict[str, Any]):
                         + (f" · ลบคาบที่ซ้ำออก {len(dropped)} คาบ" if dropped else ""))}
 
 
+def _req_slots(req: dict[str, Any]) -> list[dict[str, Any]]:
+    """คาบที่จัดแล้วของแถวกำหนดการสอนนี้ (ห้อง + วิชา + ครูผู้สอนเดียวกัน)"""
+    return [x for x in SLOTS if x.get("group_id") == req.get("group_id")
+            and x.get("subject_id") == req.get("subject_id")
+            and x.get("teacher_id") == req.get("teacher_id")]
+
+
+def _clash_text(tid: int, slot: dict[str, Any], t_map: dict[int, dict[str, Any]]) -> str:
+    return (f"{(t_map.get(tid) or {}).get('name') or tid} ติดคาบ {slot.get('group_name') or ''} "
+            f"{slot.get('subject_code') or ''} วัน{_DAY_TH[slot.get('day')] if slot.get('day') in range(len(_DAY_TH)) else slot.get('day')} "
+            f"{_period_text(slot.get('period'))}").replace("  ", " ")
+
+
+def _period_text(pn: Any) -> str:
+    """ชื่อคาบตามที่โรงเรียนเห็นบนตาราง (period_num 7 = "คาบ 6") — ไม่ใช่เลขภายใน"""
+    for p in PERIODS:
+        if p.get("period_num") == pn and p.get("type") == "class":
+            return str(p.get("label") or f"คาบ {pn}")
+    return f"คาบ {pn}"
+
+
+_DAY_TH = ("จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์")
+
+
+@app.post("/api/timetable/requirements/{rid}/more-coteachers")
+def set_more_coteachers(rid: int, body: dict[str, Any]):
+    """ตั้งรายการครูสอนร่วมเพิ่ม (คนที่สองเป็นต้นไป) ของแถวกำหนดการสอน — ส่งทั้งรายการ
+
+    แปะลงคาบที่จัดแล้วของแถวนี้โดยไม่ย้ายคาบ · คนที่เพิ่มใหม่ต้องว่างทุกคาบของแถว ไม่ว่าง = 409 บอกคาบที่ชน
+    """
+    req = next((r for r in REQUIREMENTS if r["id"] == rid), None)
+    if req is None:
+        raise HTTPException(404, "ไม่พบแถวกำหนดการสอนนี้")
+    ids = body.get("teacher_ids") if isinstance(body, dict) else None
+    if not isinstance(ids, list) or not all(type(x) is int for x in ids):
+        raise HTTPException(400, "teacher_ids ต้องเป็นรายการรหัสครู")
+    t_map = {t["id"]: t for t in TEACHERS}
+    if len(set(ids)) != len(ids):
+        raise HTTPException(400, "เลือกครูคนเดียวกันซ้ำ")
+    for x in ids:
+        if x not in t_map:
+            raise HTTPException(400, "ไม่พบครูที่เลือกเป็นครูสอนร่วม")
+        if x in (req.get("teacher_id"), req.get("co_teacher_id")):
+            raise HTTPException(400, f"{t_map[x].get('name')} เป็นครูผู้สอนหรือครูสอนร่วมของแถวนี้อยู่แล้ว")
+    old = [x for x in (req.get("more_co_teacher_ids") or []) if type(x) is int]
+    added = [x for x in ids if x not in old]
+    mine = _req_slots(req)
+    mine_ids = {x["id"] for x in mine}
+    clashes = []
+    for tid in added:
+        for sl in mine:
+            for o in SLOTS:
+                if (o["id"] not in mine_ids and o.get("day") == sl.get("day") and o.get("period") == sl.get("period")
+                        and tid in _slot_teachers(o)):
+                    clashes.append(_clash_text(tid, o, t_map))
+                    break
+    if clashes:
+        raise HTTPException(409, "เพิ่มครูสอนร่วมไม่ได้ เพราะมีคาบชน: " + " · ".join(clashes[:6])
+                            + (f" และอีก {len(clashes) - 6} คาบ" if len(clashes) > 6 else ""))
+    req["more_co_teacher_ids"] = list(ids)
+    if not ids:
+        req.pop("more_co_teacher_ids", None)
+    for sl in mine:
+        if ids:
+            sl["more_co_teacher_ids"] = list(ids)
+        else:
+            sl.pop("more_co_teacher_ids", None)
+        _enrich_slot(sl)
+    names = ", ".join(t_map[x].get("name") or str(x) for x in ids) or "ไม่มี"
+    return {"req": req, "slots": len(mine), "message": f"ครูสอนร่วมเพิ่ม: {names} · แปะลง {len(mine)} คาบที่จัดแล้ว (ไม่ย้ายคาบ)"}
+
+
+@app.put("/api/teachers/{i}/follow")
+def set_follow(i: int, body: dict[str, Any]):
+    """ตารางติดตาม: ครู i (เช่น รองผู้อำนวยการ) ใช้ตารางของครู target_id · null = ยกเลิก
+
+    ผู้ติดตามไม่ว่างทุกคาบของครูต้นแบบ แต่ไม่นับเป็นคาบสอน และไม่มีชื่อในตารางนักเรียน ·
+    ถ้าผู้ติดตามมีคาบของตัวเองชนกับคาบของครูต้นแบบ = 409 บอกคาบ (ไม่ย้ายคาบให้)
+    """
+    me = next((t for t in TEACHERS if t["id"] == i), None)
+    if me is None:
+        raise HTTPException(404, "ไม่พบครูคนนี้")
+    target = body.get("target_id") if isinstance(body, dict) else None
+    t_map = {t["id"]: t for t in TEACHERS}
+    if target is None:
+        me["follows_teacher_id"] = None
+        _FOLLOW_GEN[0] += 1
+        return {"teacher": me, "message": f"ยกเลิกตารางติดตามของ {me.get('name')} แล้ว"}
+    if type(target) is not int or target not in t_map:
+        raise HTTPException(400, "ไม่พบครูต้นแบบที่เลือก")
+    if target == i:
+        raise HTTPException(400, "ติดตามตารางของตัวเองไม่ได้")
+    if t_map[target].get("follows_teacher_id"):
+        raise HTTPException(400, f"{t_map[target].get('name')} ติดตามตารางของคนอื่นอยู่ — เลือกครูที่สอนเอง")
+    if any(t.get("follows_teacher_id") == i for t in TEACHERS):
+        raise HTTPException(400, f"มีคนติดตามตารางของ {me.get('name')} อยู่ — ยกเลิกตารางติดตามนั้นก่อน")
+    theirs = [x for x in SLOTS if target in _slot_own_teachers(x)]
+    cells = {(x.get("day"), x.get("period")) for x in theirs}
+    clashes = []
+    for o in SLOTS:
+        if (o.get("day"), o.get("period")) in cells and i in _slot_own_teachers(o) and target not in _slot_own_teachers(o):
+            clashes.append(_clash_text(i, o, t_map))
+    if clashes:
+        raise HTTPException(409, f"ตั้งตารางติดตามไม่ได้ เพราะ {me.get('name')} มีคาบของตัวเองชนกับคาบของ "
+                                 f"{t_map[target].get('name')}: " + " · ".join(clashes[:6])
+                            + (f" และอีก {len(clashes) - 6} คาบ" if len(clashes) > 6 else ""))
+    me["follows_teacher_id"] = target
+    _FOLLOW_GEN[0] += 1
+    return {"teacher": me, "slots": len(cells),
+            "message": f"{me.get('name')} ติดตามตารางของ {t_map[target].get('name')} แล้ว ({len(cells)} คาบ)"}
+
+
 @app.put("/api/timetable/requirements/{i}")
 def update_req(i: int, body: dict[str, Any]):
     # แก้ไขแถว: the class and the subject can both be changed from the teacher's
@@ -10198,6 +10380,7 @@ def update_req(i: int, body: dict[str, Any]):
         raise HTTPException(400, "ไม่พบรายวิชาที่อ้างถึง")
     for k in _DERIVED_REQ_KEYS:
         body.pop(k, None)
+    body.pop("more_co_teacher_ids", None)   # ผ่าน /more-coteachers เท่านั้น
     for r in REQUIREMENTS:
         if r["id"] == i:
             # The curriculum is asked about the row as it WILL be, against the
@@ -10229,6 +10412,7 @@ def bulk_create_reqs(body: list[dict[str, Any]]):
     for i, row in enumerate(body):
         for k in _DERIVED_REQ_KEYS:
             row.pop(k, None)
+        row.pop("more_co_teacher_ids", None)
         if not row.get("group_id") or not row.get("subject_id"):
             rejected.append({"row": i, "reason": "ข้อมูลไม่ครบ (ต้องมีห้องเรียนและวิชา)"})
             continue
@@ -10331,7 +10515,15 @@ def get_slots(group_id: int | None = None, teacher_id: int | None = None,
     # คาบคู่ใช้ข้อมูลของชั่วโมงแรก แต่ใบพิมพ์วาดทีละแถวจึงได้ช่องว่าง เติมตอนส่ง
     # ออกทำให้ทุกคนได้ชื่อครบเสมอ ไม่ว่าแถวนั้นถูกเขียนมาอย่างไร และยังทำให้ชื่อ
     # ที่ค้างอยู่ (เช่นห้องที่เปลี่ยนชื่อทีหลัง) ตรงกับทะเบียนปัจจุบันด้วย
-    return _enrich_all(result)
+    out = _enrich_all(result)
+    if _FOLLOW_ANY():
+        names = {t["id"]: t.get("name") for t in TEACHERS}
+        res = []
+        for x in out:
+            fol = sorted({f for t in _slot_own_teachers(x) for f in _followers_of(t)})
+            res.append({**x, "follower_ids": fol, "follower_names": [names.get(f) for f in fol]} if fol else x)
+        return res
+    return out
 
 @app.post("/api/timetable/slots")
 def create_slot(body: dict[str, Any]):
@@ -10487,6 +10679,10 @@ def _enrich_slot(s: dict[str, Any],
     s["co_teacher_name"] = t_map.get(co, {}).get("name") if co else None
     sup = s.get("activity_teacher_ids") or []
     s["activity_teacher_names"] = [t_map[i]["name"] for i in sup if i in t_map]
+    if s.get("more_co_teacher_ids"):
+        s["more_co_teacher_names"] = [t_map[i]["name"] for i in s["more_co_teacher_ids"] if i in t_map]
+    else:
+        s.pop("more_co_teacher_names", None)
     s["group_name"]   = group.get("name")
     s["subject_name"] = subj.get("name")
     s["subject_code"] = subj.get("code")
@@ -12363,7 +12559,8 @@ def patch_slot(slot_id: int, body: dict[str, Any]):
     force = bool(body.get("force"))
     # ธงสองตัวนี้เป็นคำสั่ง ไม่ใช่ข้อมูลของคาบ ถ้าปล่อยไว้มันจะถูกเขียนลงไปใน
     # คาบตอน s.update(body) แล้วติดไปกับข้อมูลที่บันทึก
-    body = {k: v for k, v in body.items() if k not in ("force", "manual")}
+    # follower_ids/names คำนวณตอนอ่าน (ตารางติดตาม) ห้ามเขียนลงคาบ
+    body = {k: v for k, v in body.items() if k not in ("force", "manual", "follower_ids", "follower_names")}
     cur = next((x for x in SLOTS if x["id"] == slot_id), None)
     # คาบคู่ต้องไปทั้งชิ้น — คิดว่าอีกครึ่งจะไปอยู่ช่องไหน ก่อนตรวจและก่อนย้าย
     dbl_follow: list[tuple[dict[str, Any], int, int]] = []
@@ -18674,6 +18871,7 @@ def _slot_teacher_ids_all(slot: dict[str, Any]) -> set[int]:
     """
     out = {slot.get("teacher_id"), slot.get("co_teacher_id")}
     out |= set(slot.get("activity_teacher_ids") or [])
+    out |= set(slot.get("more_co_teacher_ids") or [])
     out |= {o.get("teacher_id") for o in (slot.get("elective_options") or [])
             if isinstance(o, dict)}
     return _int_ids(out)

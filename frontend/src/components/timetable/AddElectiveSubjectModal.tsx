@@ -22,7 +22,7 @@ import { useTimetableStore } from "../../store/timetableStore";
 import { ModalShell } from "../common/ModalShell";
 import { SearchableSelect } from "../common/SearchableSelect";
 import { flattenGroups, groupLabel } from "../../utils/groupHierarchy";
-import { teachesSlot } from "../../utils/teacherSlots";
+import { busyInSlot } from "../../utils/teacherSlots";
 import { DAYS, periodLabel } from "../../types";
 import type { ElectivePool, TimetableSlot } from "../../types";
 
@@ -158,7 +158,7 @@ export const AddElectiveSubjectModal: React.FC<Props> = ({ subjectId, onClose, o
       if (s.day !== t.day || s.period !== t.period) return false;
       if (t.kind === "pool" && s.elective_pool_id === t.id) return false;
       if (t.kind === "slot" && s.id === t.id) return false;
-      return teachesSlot(s, teacherId);
+      return busyInSlot(s, teacherId);
     });
   };
 

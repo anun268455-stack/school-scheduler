@@ -13,6 +13,8 @@ export function teachesSlot(slot: TimetableSlot, teacherId: number): boolean {
   // สอนร่วม — the second teacher is in the room, so the lesson belongs on
   // their timetable too, and they are busy for it like anyone else.
   if (slot.co_teacher_id === teacherId) return true;
+  // ครูสอนร่วมคนที่สองเป็นต้นไป — อยู่ในห้องเหมือนคนแรก
+  if ((slot.more_co_teacher_ids ?? []).includes(teacherId)) return true;
   // ครูผู้ดูแลคาบกิจกรรม — ลูกเสือ, เนตรนารี, ชุมนุม. Standing with a class on
   // parade is duty, and duty belongs on the duty teacher's own sheet.
   if ((slot.activity_teacher_ids ?? []).includes(teacherId)) return true;
@@ -20,6 +22,27 @@ export function teachesSlot(slot: TimetableSlot, teacherId: number): boolean {
   // the day — so it is on the sheet of every teacher offering something in it.
   if (!slot.is_elective) return false;
   return (slot.elective_options ?? []).some((o) => o.teacher_id === teacherId);
+}
+
+/**
+ * ตารางติดตาม — คนนี้ใช้ตารางของครูในคาบนี้เป็นแบบ (เช่น รองผู้อำนวยการ)
+ *
+ * ไม่ใช่ผู้สอน: ไม่นับคาบ ไม่ขึ้นชื่อในตารางนักเรียน แต่ไม่ว่าง และคาบอยู่บนตารางของตัวเอง
+ */
+export function followsSlot(slot: TimetableSlot, teacherId: number): boolean {
+  return (slot.follower_ids ?? []).includes(teacherId);
+}
+
+/** ครูคนนี้ไม่ว่างในคาบนี้ไหม — สอนเอง หรือติดตามครูที่สอน */
+export function busyInSlot(slot: TimetableSlot, teacherId: number): boolean {
+  return teachesSlot(slot, teacherId) || followsSlot(slot, teacherId);
+}
+
+/** ทุกคนที่ไม่ว่างในคาบนี้ (ผู้สอน ครูสอนร่วมทุกคน ผู้ติดตาม) — ใช้ตรวจคาบชน */
+export function busyTeacherIds(slot: TimetableSlot): number[] {
+  const out = [slot.teacher_id, slot.co_teacher_id, ...(slot.more_co_teacher_ids ?? []), ...(slot.follower_ids ?? [])]
+    .filter((t): t is number => t != null);
+  return [...new Set(out)];
 }
 
 /**
@@ -31,7 +54,7 @@ export function teachesSlot(slot: TimetableSlot, teacherId: number): boolean {
  * checks a printed grid for.
  */
 export function teachingTogether(slot: TimetableSlot): boolean {
-  return !slot.is_activity_block && slot.co_teacher_id != null;
+  return !slot.is_activity_block && (slot.co_teacher_id != null || (slot.more_co_teacher_ids ?? []).length > 0);
 }
 
 /**
@@ -77,6 +100,26 @@ export function slotsForTeacher(
 }
 
 /**
+ * ตารางของครูคนหนึ่งตามที่คนนั้นต้องอยู่จริง: คาบที่สอน + คาบที่ติดตาม (ตารางติดตาม)
+ * ใช้กับหน้าตารางครูและใบพิมพ์ตารางครู · ยอดคาบสอนยังใช้ slotsForTeacher (ไม่นับคาบติดตาม)
+ */
+export function slotsOnSheet(slots: TimetableSlot[], teacherId: number): TimetableSlot[] {
+  const own = slotsForTeacher(slots, teacherId);
+  const ids = new Set(own.map((s) => s.id));
+  const target = slots.filter((s) => !ids.has(s.id) && followsSlot(s, teacherId));
+  // คาบติดตามที่เป็นคาบกิจกรรม/คาบเสรีหลายห้อง ขึ้นครั้งเดียวต่อช่อง
+  const seen = new Set<string>();
+  const out = [...own];
+  for (const s of target) {
+    const k = `${s.day}:${s.period}:${s.activity_key ?? s.elective_pool_id ?? (s.is_elective ? "E" : s.id)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
+  }
+  return out;
+}
+
+/**
  * Everyone standing in the room, in the order they should be read.
  *
  * One lesson, one teacher is still the normal case; สอนร่วม adds a partner and
@@ -84,7 +127,7 @@ export function slotsForTeacher(
  * `teacher_name` show the first of four names and quietly lose the rest.
  */
 export function slotTeacherNames(slot: TimetableSlot): string[] {
-  return [slot.teacher_name, slot.co_teacher_name, ...(slot.activity_teacher_names ?? [])]
+  return [slot.teacher_name, slot.co_teacher_name, ...(slot.more_co_teacher_names ?? []), ...(slot.activity_teacher_names ?? [])]
     .filter((n): n is string => !!n);
 }
 

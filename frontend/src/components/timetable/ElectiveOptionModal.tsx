@@ -7,7 +7,7 @@ import { ModalShell } from "../common/ModalShell";
 import { SearchableSelect } from "../common/SearchableSelect";
 import * as api from "../../api/client";
 import { useTimetableStore } from "../../store/timetableStore";
-import { teachesSlot } from "../../utils/teacherSlots";
+import { busyInSlot } from "../../utils/teacherSlots";
 import { DAYS, periodLabel } from "../../types";
 import type { TimetableSlot } from "../../types";
 
@@ -56,7 +56,7 @@ export const ElectiveOptionModal: React.FC<ElectiveOptionModalProps> = ({
     const ids = new Set<number>();
     for (const t of teachers) {
       const clash = slots.some((x) =>
-        x.day === slot.day && x.period === slot.period && x.id !== slot.id && teachesSlot(x, t.id));
+        x.day === slot.day && x.period === slot.period && x.id !== slot.id && busyInSlot(x, t.id));
       const twice = options.some((o) => o.teacher_id === t.id);
       if (clash || twice) ids.add(t.id);
     }

@@ -26,7 +26,7 @@ interface Props {
 export const TeacherSettingsModal: React.FC<Props> = ({
   teacher, schoolMaxConsecutive, schoolMinLastPeriod, onClose,
 }) => {
-  const { periods, slots } = useTimetableStore();
+  const { periods, slots, teachers } = useTimetableStore();
   const adv = teacher.advanced_settings ?? {};
 
   const [daysOff, setDaysOff]   = useState<number[]>(adv.days_off ?? []);
@@ -42,6 +42,29 @@ export const TeacherSettingsModal: React.FC<Props> = ({
     adv.min_last_period != null ? String(adv.min_last_period) : "");
   const [note, setNote]         = useState(adv.note ?? "");
   const [busy, setBusy]         = useState(false);
+  // ตารางติดตาม — ครูคนนี้ใช้ตารางของครูอีกคนเป็นแบบ (ไม่ว่างตาม แต่ไม่นับคาบสอน)
+  const [followId, setFollowId] = useState<string>(
+    teacher.follows_teacher_id != null ? String(teacher.follows_teacher_id) : "");
+  const [followMsg, setFollowMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [followBusy, setFollowBusy] = useState(false);
+  const followedByOther = teachers.some((t) => t.id !== teacher.id && t.follows_teacher_id === teacher.id);
+  const followTargets = teachers.filter((t) =>
+    t.id !== teacher.id && t.follows_teacher_id == null);
+
+  const saveFollow = async (target: number | null) => {
+    setFollowBusy(true);
+    setFollowMsg(null);
+    try {
+      const r = await api.setFollow(teacher.id, target);
+      useTimetableStore.getState().patch((s) => ({
+        teachers: s.teachers.map((t) => (t.id === teacher.id ? { ...t, ...r.teacher } : t)),
+      }));
+      setFollowId(target == null ? "" : String(target));
+      setFollowMsg({ ok: true, text: r.message });
+    } catch (e) {
+      setFollowMsg({ ok: false, text: api.clashDetail(e, "ตั้งตารางติดตามไม่สำเร็จ") });
+    } finally { setFollowBusy(false); }
+  };
 
   // Both levels' lesson periods, since a teacher may take either.
   const classPeriods = [
@@ -178,6 +201,43 @@ export const TeacherSettingsModal: React.FC<Props> = ({
             ))}
           </div>
           <p className={hint}>เช่น ครูที่ต้องไปประชุมประจำสัปดาห์ หรือมีภาระงานอื่นในคาบนั้น</p>
+        </div>
+
+        {/* ตารางติดตาม */}
+        <div className="border border-gray-200 rounded-lg p-3" data-testid="follow-section">
+          <label className={label}>ตารางติดตาม</label>
+          {followedByOther ? (
+            <p className="text-xs text-amber-700">
+              มีครูคนอื่นใช้ตารางของครูคนนี้เป็นแบบอยู่ จึงตั้งให้ครูคนนี้ติดตามคนอื่นต่ออีกไม่ได้
+            </p>
+          ) : (
+            <div className="flex items-center gap-2 flex-wrap">
+              <select data-testid="follow-select"
+                className="flex-1 min-w-[12rem] border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                value={followId} onChange={(e) => setFollowId(e.target.value)}>
+                <option value="">— ไม่ใช้ตารางติดตาม —</option>
+                {followTargets.map((t) => (
+                  <option key={t.id} value={t.id}>{t.code ? `${t.code} ` : ""}{t.name}</option>
+                ))}
+              </select>
+              <button data-testid="follow-save" disabled={followBusy}
+                onClick={() => saveFollow(followId === "" ? null : Number(followId))}
+                className="px-3 py-2 text-xs bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:opacity-40">
+                {followBusy ? "กำลังบันทึก…" : "บันทึกตารางติดตาม"}
+              </button>
+            </div>
+          )}
+          {followMsg && (
+            <p data-testid="follow-msg"
+              className={clsx("text-xs mt-1.5 whitespace-pre-line", followMsg.ok ? "text-emerald-700" : "text-red-600")}>
+              {followMsg.text}
+            </p>
+          )}
+          <p className={hint}>
+            ใช้กับรองผู้อำนวยการหรือผู้ที่ต้องเข้าสอนพร้อมครูอีกคน — ตารางของครูคนนี้จะมีคาบของครูที่เลือกขึ้นมาด้วย
+            และถือว่า<strong>ไม่ว่าง</strong>ในคาบเหล่านั้น (ระบบจะไม่ลงคาบอื่นทับ) แต่<strong>ไม่นับเป็นคาบสอน</strong> ·
+            ตารางของนักเรียนยังเห็นแค่ครูผู้สอนคนแรก · คาบเดิมไม่ขยับ · บันทึกทันทีเมื่อกดปุ่มนี้
+          </p>
         </div>
 
         {/* อื่นๆ */}

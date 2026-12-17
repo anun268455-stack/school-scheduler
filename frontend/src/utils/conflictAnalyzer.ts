@@ -7,6 +7,7 @@
  *   🟡 Yellow – manageable ripple, 2–4 swaps
  *   🔴 Red    – hard-constraint violation or >4-swap cascade
  */
+import { busyTeacherIds } from "./teacherSlots";
 import type { TimetableSlot, CellImpact, ImpactLevel, Period } from "../types";
 import { strictShares, type SharesStudents } from "./groupHierarchy";
 import type { LevelKey } from "./levels";
@@ -62,9 +63,7 @@ export function analyzeDropTarget(
   if (manualMode) {
     const here = allSlots.filter(
       (s) => s.day === targetDay && s.period === targetPeriod && s.id !== drag.id);
-    const co = (x: TimetableSlot) =>
-      [x.teacher_id, (x as { co_teacher_id?: number | null }).co_teacher_id]
-        .filter((t): t is number => t != null);
+    const co = (x: TimetableSlot) => busyTeacherIds(x);
     const mine = co(drag);
     const lockHit = here.find((s) => s.is_locked && (
       sharesStudents(s.group_id, drag.group_id)

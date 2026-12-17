@@ -1608,6 +1608,21 @@ const RequirementsPanel: React.FC = () => {
    * is on screen, so it goes.
    */
   const [reqErr, setReqErr] = useState<{ at: "add" | number; key: string; text: string } | null>(null);
+  // ครูสอนร่วมเพิ่ม (คนที่สองเป็นต้นไป) — ปุ่ม "+" หลังชื่อ · เพิ่ม/เอาออกแล้วแปะลงคาบที่จัดแล้วโดยไม่ย้ายคาบ
+  const [moreCo, setMoreCo] = useState<{ id: number; pick: string; err: string | null; busy: boolean } | null>(null);
+  const saveMoreCo = async (r: LessonRequirement, ids: number[]) => {
+    setMoreCo((m) => ({ id: r.id, pick: m?.id === r.id ? m.pick : "", err: null, busy: true }));
+    try {
+      const out = await api.setMoreCoTeachers(r.id, ids);
+      useTimetableStore.getState().patch((st) => ({
+        requirements: st.requirements.map((x) => x.id === r.id ? { ...x, more_co_teacher_ids: out.req.more_co_teacher_ids ?? [] } : x),
+      }));
+      await useTimetableStore.getState().loadSlots();
+      setMoreCo(null);
+    } catch (e) {
+      setMoreCo({ id: r.id, pick: "", err: api.clashDetail(e, "บันทึกครูสอนร่วมไม่สำเร็จ — ลองใหม่อีกครั้ง"), busy: false });
+    }
+  };
   /** แถวที่เพิ่งตั้งครูสอนร่วม — เปิดหน้าต่างให้เลือกว่าจะเก็บคาบไหนไว้ */
   const [coteach, setCoteach] = useState<{ reqId: number; coTeacherId: number } | null>(null);
   const [coteachDone, setCoteachDone] = useState<string | null>(null);
@@ -2029,7 +2044,40 @@ const RequirementsPanel: React.FC = () => {
                             : "bg-indigo-50/60 border-indigo-200 border-dashed text-indigo-700"}`}>
                         👥 {tName(partners.get(r.id)!)}{r.co_teacher_id ? "" : " (จากแถวคู่)"}
                       </span>
-                    ) : <span className="text-gray-300">–</span>}
+                    ) : (r.more_co_teacher_ids ?? []).length === 0 && <span className="text-gray-300">–</span>}
+                    {(r.more_co_teacher_ids ?? []).map((tid) => (
+                      <span key={tid} data-testid={`more-co-${r.id}-${tid}`}
+                        className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] bg-indigo-50 border-indigo-200 text-indigo-800">
+                        👥 {tName(tid)}
+                        <button type="button" title={`เอา ${tName(tid)} ออกจากครูสอนร่วม`} aria-label={`เอา ${tName(tid)} ออก`}
+                          disabled={moreCo?.busy}
+                          onClick={() => void saveMoreCo(r, (r.more_co_teacher_ids ?? []).filter((x) => x !== tid))}
+                          className="text-indigo-400 hover:text-red-600 leading-none">×</button>
+                      </span>
+                    ))}
+                    {moreCo?.id !== r.id && (
+                      <button type="button" data-testid={`more-co-add-${r.id}`}
+                        title="เพิ่มครูสอนร่วมอีกคน" aria-label="เพิ่มครูสอนร่วมอีกคน"
+                        onClick={() => setMoreCo({ id: r.id, pick: "", err: null, busy: false })}
+                        className="ml-1 w-5 h-5 inline-flex items-center justify-center rounded-full border border-indigo-300 text-indigo-700 text-[12px] leading-none hover:bg-indigo-100">+</button>
+                    )}
+                    {moreCo?.id === r.id && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1" data-testid={`more-co-form-${r.id}`}>
+                        <div className="min-w-[12rem]">
+                          <SearchableSelect value={moreCo.pick}
+                            onChange={(v) => setMoreCo({ ...moreCo, pick: v, err: null })}
+                            options={teacherOptions(teachers.filter((t) => t.id !== r.teacher_id && t.id !== r.co_teacher_id
+                              && !(r.more_co_teacher_ids ?? []).includes(t.id)), departments)}
+                            placeholder="เลือกครูสอนร่วมเพิ่ม" />
+                        </div>
+                        <button type="button" disabled={!moreCo.pick || moreCo.busy} className={btnEdit}
+                          onClick={() => void saveMoreCo(r, [...(r.more_co_teacher_ids ?? []), Number(moreCo.pick)])}>
+                          {moreCo.busy ? "กำลังบันทึก..." : "เพิ่ม"}
+                        </button>
+                        <button type="button" disabled={moreCo.busy} className={btnEdit} onClick={() => setMoreCo(null)}>ยกเลิก</button>
+                        {moreCo.err && <div className="w-full text-[11px] text-red-700" role="alert">{moreCo.err}</div>}
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-center">{r.weekly_count}</td>
                   <td className="px-3 py-2">

@@ -147,6 +147,8 @@ export interface Teacher {
   max_slots_per_day:    number;
   max_outdoor_per_week: number;
   advanced_settings?:   TeacherAdvanced;
+  /** ตารางติดตาม: ใช้ตารางของครูคนนี้เป็นแบบ (ตั้งผ่าน setFollow) */
+  follows_teacher_id?:  number | null;
 }
 
 export interface Subject {
@@ -239,6 +241,8 @@ export interface LessonRequirement {
    * it, so both are busy and neither can be booked elsewhere at that hour.
    */
   co_teacher_id?:     number | null;
+  /** ครูสอนร่วมคนที่สองเป็นต้นไป — ตั้งผ่าน setMoreCoTeachers เท่านั้น */
+  more_co_teacher_ids?: number[];
   /**
    * ห้องที่โรงเรียนกำหนดไว้เองสำหรับคาบนี้ของห้องเรียนนี้.
    *
@@ -364,6 +368,15 @@ export interface TimetableSlot {
   /** สอนร่วม — the second teacher in the room for this same lesson. */
   co_teacher_id?:     number | null;
   co_teacher_name?:   string | null;
+  /** ครูสอนร่วมคนที่สองเป็นต้นไป */
+  more_co_teacher_ids?:   number[];
+  more_co_teacher_names?: string[];
+  /**
+   * ตารางติดตาม — คนที่ใช้ตารางของครูในคาบนี้เป็นแบบ (เช่น รองผู้อำนวยการ) · เซิร์ฟเวอร์คำนวณตอนอ่าน
+   * ไม่ว่างในคาบนี้ แต่ไม่ใช่ผู้สอน: ไม่ขึ้นในตารางนักเรียน/ห้อง และไม่นับเป็นคาบสอน
+   */
+  follower_ids?:   number[];
+  follower_names?: string[];
   group_id:           number;
   room_id:            number | null;
   subject_id:         number | null;
