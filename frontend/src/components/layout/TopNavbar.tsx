@@ -467,7 +467,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({ printRef, onCrudNav, curre
             : guideMode ? "🧩 นำทางจัดคาบ" : "⋯ เครื่องมือ"} <span className="text-[10px]">▾</span>
         </button>
         {showTools && (
-          <div className="absolute right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl overflow-hidden z-50 min-w-[230px] py-1">
+          <div className="absolute right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl overflow-y-auto overscroll-contain max-h-[calc(100vh-4.5rem)] z-50 min-w-[230px] py-1">
             {currentPage === "timetable" && (
               <>
                 {/* โหมดจัดเอง — ลากวางได้ตามต้องการ ระบบเตือนแต่ไม่ห้าม
@@ -606,7 +606,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({ printRef, onCrudNav, curre
         </button>
 
         {showActions && (
-          <div className="absolute right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl overflow-hidden z-50 min-w-[260px] py-1">
+          <div className="absolute right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl overflow-y-auto overscroll-contain max-h-[calc(100vh-4.5rem)] z-50 min-w-[260px] py-1">
             {/* ห้องที่ปิดไว้ว่าจัดเสร็จแล้ว — บอกก่อนกด ไม่ใช่หลังกด
                 "ถ้าฉันล็อกแล้ว ฉันให้จัดตารางใหม่ได้ไหม" ได้ และทุกปุ่มข้ามไป */}
             {lockedClassNames.length > 0 && (
@@ -689,7 +689,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({ printRef, onCrudNav, curre
           ⚙ จัดการ <span className="text-[10px]">▾</span>
         </button>
         {showCrud && (
-          <div className="absolute right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl overflow-hidden z-50 min-w-[180px]">
+          <div className="absolute right-0 top-full mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl overflow-y-auto overscroll-contain max-h-[calc(100vh-4.5rem)] z-50 min-w-[180px]">
             {CRUD_ITEMS.map((item) => (
               <React.Fragment key={item.id}>
                 {item.divider && <div className="border-t border-gray-700 my-0.5" />}
