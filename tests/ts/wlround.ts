@@ -18,7 +18,7 @@ import {
   termReadiness, changeRow, teacherDraft, retryFields, reviewGap, refreshDue, REFRESH_GAP_MS, bulkConfirmTargets, unsavedDraftsText,
   roundExportChip, exportActivityLines, EXPORT_DONE_TEXT, EXPORT_PARKED_TEXT,
   amendAction, amendChip, amendNotes, AMEND_CHIP_TEXT, AMEND_OTHER_OPEN, isPlanUpdate, planUpdateLine, planUpdateItems,
-  amendBoxAfter, AMEND_FINISH_TEXT, stillClosed, closeRoundNote, amendIdAfterReload,
+  amendBoxAfter, AMEND_FINISH_TEXT, stillClosed, closeRoundNote, amendIdAfterReload, oldRoundActions, checkDeleteLabel,
   type PlanUpdate,
   type DeptStatus, type OptionTeacher, type Round, type RoundOption, type RoundPreview, type RoundRow, type TeacherLoad,
 } from "../../workload/src/round.ts";
@@ -952,6 +952,18 @@ test("amendAction: ปุ่มเปิดให้แก้กลางเท�
   const at = src.indexOf("def wl_rounds_amend(");
   ok(at >= 0, "หา wl_rounds_amend ใน mock_api.py ไม่เจอ");
   ok(src.slice(at, src.indexOf("\ndef ", at + 1)).includes(AMEND_OTHER_OPEN), "ชิ้นข้อความเดียวกับ 409 ของเซิร์ฟเวอร์");
+});
+
+test("oldRoundActions: รอบเก่าที่ยังไม่ส่งเข้าตารางเปิดกลับมาแก้/ลบได้ · ส่งแล้วไม่มีปุ่ม · มีรอบอื่นที่ยังไม่ปิด = บอกเหตุ", () => {
+  const closed = R({ id: 1, status: "closed", closed_at: "2026-11-17T03:00:00+00:00" });
+  eq(oldRoundActions(closed, [closed]), { show: true, reopenBlocker: null });
+  eq(oldRoundActions(R({ id: 1, status: "closed", exported_at: SENT_AT }), [closed]).show, false);
+  for (const s of ["preparing", "filling"] as const) eq(oldRoundActions(R({ status: s }), []).show, false);
+  const next = R({ id: 2, label: "1/2570", status: "filling" });
+  const b = oldRoundActions(closed, [next, closed]);
+  ok(b.show && (b.reopenBlocker ?? "").includes("1/2570"), `ได้ ${JSON.stringify(b)}`);
+  eq(checkDeleteLabel(" 2/2569 ", "2/2569"), null);
+  ok((checkDeleteLabel("2/2568", "2/2569") ?? "").includes("2/2569"), "บอกชื่อรอบที่ต้องพิมพ์");
 });
 
 test("amendNotes: กล่องยืนยันบอกสิ่งที่จะเกิด · รอบที่ส่งแล้วบอกว่าส่งซ้ำไม่ได้", () => {

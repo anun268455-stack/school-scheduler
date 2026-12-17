@@ -17467,6 +17467,59 @@ def wl_rounds_amend(round_id: int, request: Request) -> dict[str, Any]:
         return _wl_round_detail(cur, row)
 
 
+@app.post("/api/workload/rounds/{round_id}/reopen")
+def wl_rounds_reopen(round_id: int, request: Request) -> dict[str, Any]:
+    """เปิดรอบที่ปิดแล้วกลับมาให้กรอกอีกครั้ง (ปิดเร็วไป/ปิดผิด) — admin · เฉพาะรอบที่ยังไม่ส่งเข้าโปรแกรมจัดตาราง
+    (ส่งแล้ว = 409 จาก _wl_round_for_update · รอบที่ส่งแล้วใช้ "เปิดให้แก้กลางเทอม" ซึ่งมีเงื่อนไขของตัวเอง)
+    closed → filling · closed_at ล้าง · ทุกกลุ่มสาระกลับเป็นกำลังกรอก (แถวยังยืนยันอยู่ตามเดิม) · รอบที่ยังไม่ปิดมีได้รอบเดียว
+    · ไม่แตะข้อมูลของโปรแกรมจัดตาราง"""
+    with _wl_db() as cur:
+        wl_require_admin(request, cur)
+        r = _wl_round_for_update(cur, round_id)
+        label = r["label"]
+        if r["status"] != "closed":
+            raise HTTPException(409, f"รอบ {label} {WL_ROUND_STATUS_TEXT.get(r['status'], r['status'])} — "
+                                     "เปิดกลับมาแก้ได้เฉพาะรอบที่ปิดแล้ว")
+        cur.execute("SELECT label FROM wl_rounds WHERE status <> %s AND id <> %s ORDER BY id", ("closed", round_id))
+        others = [x[0] for x in cur.fetchall()]
+        if others:
+            raise HTTPException(409, f"มีรอบ {', '.join(others)} ที่ยังไม่ปิดอยู่ — รอบที่ยังไม่ปิดมีได้ทีละรอบ "
+                                     f"ปิดหรือยกเลิกรอบนั้นก่อน แล้วค่อยเปิดรอบ {label} กลับมาแก้")
+
+        def reopen() -> dict[str, Any]:
+            cur.execute("UPDATE wl_rounds SET status = %s, closed_at = NULL WHERE id = %s "
+                        f"RETURNING {', '.join(_WL_ROUND_COLS)}", ("filling", round_id))
+            return dict(zip(_WL_ROUND_COLS, cur.fetchone()))
+        row = _wl_unique_or_409(reopen, f"มีคนเปิดรอบอัตรากำลังอีกรอบพร้อมกันกับคุณ จึงเปิดรอบ {label} กลับมาแก้ไม่ได้ "
+                                        "(รอบที่ยังไม่ปิดมีได้ทีละรอบ) โหลดหน้าใหม่แล้วดูอีกครั้ง")
+        cur.execute("UPDATE wl_dept_status SET status = %s WHERE round_id = %s", ("filling", round_id))
+        return _wl_round_detail(cur, row)
+
+
+@app.post("/api/workload/rounds/{round_id}/delete")
+def wl_rounds_delete(round_id: int, request: Request, body: Any = Body(None)) -> dict[str, Any]:
+    """ลบรอบที่ปิดแล้ว — admin · ต้องพิมพ์ชื่อรอบ (เช่น 1/2570) ให้ตรง · เฉพาะรอบที่ยังไม่ส่งเข้าโปรแกรมจัดตาราง
+    (ส่งแล้ว = 409 — เป็นหลักฐานของสิ่งที่อยู่ในตาราง) · ลบรอบ แถว ครูของตัวเลือก สถานะกลุ่ม ในธุรกรรมเดียว แล้วภาคเรียนนั้น
+    เปิดรอบใหม่ได้ · หลักสูตรไม่ถูกแตะ · รอบที่กำลังเตรียมใช้ "ยกเลิกรอบ" · รอบที่เปิดให้กรอกปิดก่อน"""
+    with _wl_db() as cur:
+        wl_require_admin(request, cur)
+        f = wl_clean_fields(body, WL_ROUND_CLOSE_FIELDS)
+        r = _wl_round_for_update(cur, round_id)
+        label = r["label"]
+        if r["status"] != "closed":
+            hint = "ยกเลิกรอบแทน" if r["status"] == "preparing" else "ปิดรอบก่อน แล้วค่อยลบ"
+            raise HTTPException(409, f"รอบ {label} {WL_ROUND_STATUS_TEXT.get(r['status'], r['status'])} — "
+                                     f"ลบได้เฉพาะรอบที่ปิดแล้ว ({hint})")
+        typed = f.get("confirm_label")
+        if not isinstance(typed, str) or typed.strip() != label:
+            raise HTTPException(400, f"พิมพ์ชื่อรอบ {label} ให้ตรงเพื่อยืนยันการลบ — ครูที่ทุกกลุ่มสาระลงไว้ในรอบนี้จะหายทั้งหมด "
+                                     "(หลักสูตรไม่หาย)")
+        for table in ("wl_rows", "wl_option_teachers", "wl_dept_status"):
+            cur.execute(f"DELETE FROM {table} WHERE round_id = %s", (round_id,))
+        cur.execute("DELETE FROM wl_rounds WHERE id = %s", (round_id,))
+        return {"ok": True}
+
+
 _WL_PLAN_UPDATE_COLS = ("id", "round_id", "term_id", "year", "semester", "at", "by", "accepted", "rejected", "report")
 WL_PLAN_UPDATES_OF_ROUND_SQL = (f"SELECT {', '.join(_WL_PLAN_UPDATE_COLS)} FROM wl_plan_updates WHERE round_id = %s "
                                 "ORDER BY at DESC, id DESC LIMIT 50")
