@@ -31,7 +31,7 @@ import { buildSharesStudents, flattenGroups } from "../../utils/groupHierarchy";
 import { SearchableSelect, roomOptions, groupOptions } from "../common/SearchableSelect";
 import { DAYS, periodLabel, periodTime } from "../../types";
 import type { Subject, SubjectType } from "../../types";
-import { slotLabel, teachesSlot } from "../../utils/teacherSlots";
+import { slotLabel, busyInSlot } from "../../utils/teacherSlots";
 import { levelKeyOf, periodsForLevel } from "../../utils/levels";
 
 interface AddLessonModalProps {
@@ -81,7 +81,7 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
   // a teacher on duty with ลูกเสือ is not free, however the cell names her.
   const busyTeacherIds = useMemo(() => {
     const out = new Set<number>();
-    for (const t of teachers) if (atCell.some((s) => teachesSlot(s, t.id))) out.add(t.id);
+    for (const t of teachers) if (atCell.some((s) => busyInSlot(s, t.id))) out.add(t.id);
     return out;
   }, [atCell, teachers]);
   const busyRoomIds    = useMemo(

@@ -14,16 +14,14 @@
  * นับว่า "ชนกัน" แบบเดียวกับเซิร์ฟเวอร์: นักเรียนกลุ่มเดียวกัน · ครูคนเดียวกัน
  * (รวมครูสอนร่วม) · ห้องเดียวกัน อย่างใดอย่างหนึ่ง
  */
+import { busyTeacherIds } from "./teacherSlots";
 import type { TimetableSlot } from "../types";
 import type { SharesStudents } from "./groupHierarchy";
 
 /** ครูทุกคนของคาบนี้ — รวมครูสอนร่วม เหมือนที่เซิร์ฟเวอร์นับ */
 function teachersOf(s: TimetableSlot): number[] {
-  const out: number[] = [];
-  if (s.teacher_id != null) out.push(s.teacher_id);
-  const co = (s as { co_teacher_id?: number | null }).co_teacher_id;
-  if (co != null) out.push(co);
-  return out;
+  // ผู้สอน ครูสอนร่วมทุกคน และผู้ติดตาม (ตารางติดตาม) — ทุกคนไม่ว่างในคาบนี้
+  return busyTeacherIds(s);
 }
 
 export interface LockClash {

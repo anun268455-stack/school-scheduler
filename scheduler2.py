@@ -125,6 +125,21 @@ class World:
 
 # ── สร้างหน่วยจากแผนการสอน ─────────────────────────────────────────────────
 
+
+def _with_extras(tids: tuple, rows: list, t_map: dict) -> tuple:
+    """ครูสอนร่วมเพิ่ม (more_co_teacher_ids) และผู้ติดตาม (ตารางติดตาม: follows_teacher_id) ต้องว่างด้วย"""
+    out = list(tids)
+    for r in rows:
+        for t in r.get("more_co_teacher_ids") or []:
+            if type(t) is int and t in t_map and t not in out:
+                out.append(t)
+    for t in list(out):
+        for f, info in t_map.items():
+            if info.get("follows_teacher_id") == t and f not in out:
+                out.append(f)
+    return tuple(out)
+
+
 def _level_of(group: dict[str, Any]) -> str:
     return "upper" if (group.get("level") or "") in ("M4", "M5", "M6") else "lower"
 
@@ -358,9 +373,9 @@ def build_world(
 
     for key, rows in sets.items():
         gids = tuple(sorted({r["group_id"] for r in rows}))
-        tids = tuple(sorted({t for r in rows
-                             for t in (r.get("teacher_id"), r.get("co_teacher_id"))
-                             if t and t in t_map}))
+        tids = _with_extras(tuple(sorted({t for r in rows
+                                          for t in (r.get("teacher_id"), r.get("co_teacher_id"))
+                                          if t and t in t_map})), rows, t_map)
         want = max((r.get("weekly_count") or 0) for r in rows)
         lv = _level_of(g_map.get(gids[0], {})) if gids else "lower"
         for _ in range(want):
@@ -384,7 +399,7 @@ def build_world(
         lv = _level_of(grp)
         tids = fold_pair.get(r["id"]) or tuple(
             x for x in (r.get("teacher_id"), r.get("co_teacher_id")) if x)
-        tids = tuple(x for x in tids if x in t_map)
+        tids = _with_extras(tuple(x for x in tids if x in t_map), [r], t_map)
         want = fold_count.get(r["id"], r.get("weekly_count") or 0)
         double = int(sub.get("duration") or 1) == 2
         has_home = grp.get("homeroom_room_id") is not None

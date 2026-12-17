@@ -218,6 +218,30 @@ export const coteachApply = (reqId: number, coTeacherId: number, keep: number[])
   api.post<CoteachResult>("/timetable/coteach",
     { req_id: reqId, co_teacher_id: coTeacherId, keep }).then((r) => r.data);
 
+// ── ครูสอนร่วมเพิ่ม และตารางติดตาม ───────────────────────────────────────────
+//
+//   "ช่วยเพิ่มระบบ เพิ่มครูสอนร่วมไปอีก โดยมีรูปบวกเพิ่มหลังชื่อ"
+//   "เลือกได้ว่าครูคนนี้จะเอาตารางของครูคนไหนมาเป็นแบบ ... ตารางของนักเรียนจะเห็นแค่ครูคนแรก"
+//
+// ทั้งสองอย่างไม่ย้ายคาบ — คนที่เพิ่ม/ผู้ติดตามที่มีคาบชนอยู่ เซิร์ฟเวอร์ตอบ 409 บอกคาบที่ชน
+
+/** ตั้งรายการครูสอนร่วมเพิ่ม (คนที่สองเป็นต้นไป) ของแถวกำหนดการสอน — ส่งทั้งรายการ */
+export const setMoreCoTeachers = (reqId: number, teacherIds: number[]) =>
+  api.post<{ req: LessonRequirement; slots: number; message: string }>(
+    `/timetable/requirements/${reqId}/more-coteachers`, { teacher_ids: teacherIds }).then((r) => r.data);
+
+/** ตารางติดตาม: ครู teacherId ใช้ตารางของ targetId (null = ยกเลิก) */
+/** ข้อความจากเซิร์ฟเวอร์ของครูสอนร่วมเพิ่ม/ตารางติดตาม — 409 บอกคาบที่ชนเป็นข้อความ */
+export const clashDetail = (e: unknown, fallback: string): string => {
+  const r = (e as { response?: { status?: number; data?: { detail?: unknown } } })?.response;
+  const d = r?.data?.detail;
+  return r?.status === 409 && typeof d === "string" && d.trim() ? d : errorDetail(e, fallback);
+};
+
+export const setFollow = (teacherId: number, targetId: number | null) =>
+  api.put<{ teacher: Teacher; message: string }>(`/teachers/${teacherId}/follow`, { target_id: targetId })
+    .then((r) => r.data);
+
 // ── ที่พักคาบ ────────────────────────────────────────────────────────────
 //
 //   "ช่วยทำช่องว่างๆ ออกมาให้หน่อย เพื่อเอาไว้วางคาบเฉยๆ เพื่อรอเปลี่ยนได้"

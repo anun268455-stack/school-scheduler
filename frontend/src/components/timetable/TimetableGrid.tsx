@@ -30,7 +30,7 @@ import { ElectiveRoomsModal } from "../rooms/ElectiveRoomsModal";
 import { impactBorderClass, impactDotColor } from "../../utils/conflictAnalyzer";
 import { planRoutes, type SwapRoute } from "../../utils/swapPlanner";
 import { buildSharesStudents, flattenGroups } from "../../utils/groupHierarchy";
-import { slotsForTeacher } from "../../utils/teacherSlots";
+import { slotsOnSheet } from "../../utils/teacherSlots";
 import { problemsIn, parentMap, type SlotProblem } from "../../utils/slotProblems";
 import { countProblems, describeCounts } from "../../utils/repairClasses";
 import { TableSearch, matches } from "../common/TableSearch";
@@ -535,7 +535,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({ onNav, readOnly })
   // Filtered slots for current view
   const viewSlots = useMemo(() => {
     if (selectedGroupId   != null) return slots.filter((s) => shares(s.group_id, selectedGroupId));
-    if (selectedTeacherId != null) return slotsForTeacher(slots, selectedTeacherId);
+    // ตารางครู = คาบที่สอน + คาบที่ติดตาม (ตารางติดตาม) — ยอดคาบสอนคิดที่อื่นด้วย slotsForTeacher
+    if (selectedTeacherId != null) return slotsOnSheet(slots, selectedTeacherId);
     // คาบเสรีไม่ได้ใช้ช่องห้องของตัวเอง ห้องอยู่ที่วิชาแต่ละวิชาในคาบนั้น —
     // เทียบ room_id ตรง ๆ จึงไม่มีคาบเสรีขึ้นในตารางห้องเลย ซึ่งเป็นสาเหตุที่
     // "ตารางการใช้ห้องไม่ขึ้นคาบเสรี" (utils/electiveRooms)
@@ -1074,6 +1075,19 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({ onNav, readOnly })
           "เข้าไปที่ครูที่สอนคนนั้นแล้วเลือกห้องให้"
           ขึ้นเฉพาะตารางของครูที่มีคาบเสรีจริง และบอกจำนวนที่ยังไม่มีห้อง
           เพราะนั่นคือสิ่งที่ต้องไปทำ ไม่ใช่แค่ทางเข้าเฉย ๆ */}
+      {(() => {
+        // ตารางติดตาม: บอกว่าคาบในตารางนี้มาจากตารางของใคร (ไม่นับเป็นคาบสอนของคนนี้)
+        const me = selectedTeacherId != null ? teachers.find((t) => t.id === selectedTeacherId) : undefined;
+        const target = me?.follows_teacher_id != null ? teachers.find((t) => t.id === me.follows_teacher_id) : undefined;
+        return target ? (
+          <div className="flex items-center gap-2 px-4 py-1.5 border-b text-[11px] shrink-0 bg-sky-50 border-sky-200 text-sky-900"
+               data-testid="follow-banner">
+            <span>👁</span>
+            <span>ตารางติดตาม: ใช้ตารางของ <b>{target.name}</b> เป็นแบบ — คาบของ {target.name} ขึ้นในตารางนี้
+              (ไม่ว่างในคาบเหล่านี้ แต่ไม่นับเป็นคาบสอน และไม่ขึ้นชื่อในตารางนักเรียน)</span>
+          </div>
+        ) : null;
+      })()}
       {selectedTeacherId != null && electiveDuties.length > 0 && (
         <div className="flex items-center gap-2 px-4 py-1.5 border-b text-[11px] shrink-0
                         bg-purple-50 border-purple-200 text-purple-900">

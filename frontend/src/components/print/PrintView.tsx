@@ -13,7 +13,7 @@ import React, { forwardRef } from "react";
 import type { Department, LessonRequirement, Period, Room, SchoolConfig, StudentGroup, Subject, Teacher, TimetableSlot } from "../../types";
 import { DAYS, DAYS_SHORT } from "../../types";
 import { buildSharesStudents, flattenGroups, compareNames } from "../../utils/groupHierarchy";
-import { myElectiveOption, slotTeacherNames, slotsForTeacher } from "../../utils/teacherSlots";
+import { myElectiveOption, slotTeacherNames, slotsOnSheet } from "../../utils/teacherSlots";
 import { optionsInRoom, roomNameForTeacher, slotUsesRoom } from "../../utils/electiveRooms";
 import {
   fillTemplate, normalizeSheet, pageLabel, sheetHeading, sheetSigners, sheetVars, thaiDate,
@@ -792,8 +792,12 @@ export const PrintView = forwardRef<HTMLDivElement, PrintViewProps>(
         });
 
       list.forEach((teacher, idx) => {
-        const grid = buildGrid(slotsForTeacher(slots, teacher.id));
-        const codePart = teacher.code ? `รหัสประจำตัว ${teacher.code}` : "";
+        // ตารางติดตาม: ใบของผู้ติดตามมีคาบของครูต้นแบบด้วย และบอกไว้ที่หัวใบ
+        const grid = buildGrid(slotsOnSheet(slots, teacher.id));
+        const followed = teacher.follows_teacher_id != null
+          ? teachers.find((t) => t.id === teacher.follows_teacher_id)?.name : undefined;
+        const codePart = [teacher.code ? `รหัสประจำตัว ${teacher.code}` : "", followed ? `ตารางติดตาม: ${followed}` : ""]
+          .filter(Boolean).join("  ·  ");
         blocks.push(
           <TimetableBlock
             key={`t-${teacher.id}`}
