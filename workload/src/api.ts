@@ -186,7 +186,7 @@ export async function listDepartments(): Promise<Department[]> {
   return (res.data as any[]).map((d) => ({ id: d.id, name: d.name }));
 }
 
-// ---- รหัสเข้า (admin เท่านั้น) · เซิร์ฟเวอร์ไม่เคยส่งตัวรหัสกลับมา มีแต่สถานะ ----
+// ---- รหัสเข้า (admin เท่านั้น) · รายการมีแต่สถานะ ตัวรหัสขอทีละแถวด้วย revealCode ----
 
 export async function listCodes(): Promise<CodeEntry[]> {
   const res = await http.get("/workload/codes");
@@ -197,6 +197,14 @@ export async function listCodes(): Promise<CodeEntry[]> {
 // สร้างได้เฉพาะรหัสหัวหน้ากลุ่มสาระ (รหัส admin มาจากหน้าตั้งรหัสครั้งแรกเท่านั้น)
 export async function createCode(body: { department_id: number; label: string; code: string }): Promise<void> {
   await http.post("/workload/codes", { role: "head", ...body });
+}
+
+// รหัสจริงของแถวนี้ (ปุ่ม "ดูรหัส") · ผู้เรียกเก็บไว้ใน state ของหน้าเท่านั้น ห้ามเก็บลง storage
+export async function revealCode(id: number): Promise<string> {
+  const res = await http.post(`/workload/codes/${id}/reveal`);
+  const code = (res.data as { code?: unknown } | undefined)?.code;
+  if (typeof code !== "string") throw new ContractError("bad reveal");
+  return code;
 }
 
 export async function updateCode(id: number, body: { code: string } | { active: boolean }): Promise<void> {

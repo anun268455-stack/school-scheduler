@@ -693,7 +693,9 @@ def test_schema_has_one_open_round_index_and_no_new_index_on_existing_tables():
     old = {name for name, table in uniq if table.lower() in ("wl_codes", "wl_teachers", "wl_subjects")}
     assert old == {"wl_codes_one_admin", "wl_codes_one_per_dept"}, old
     assert ("wl_rounds_one_open", "wl_rounds") in uniq, uniq
-    assert not re.search(r"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(wl_codes|wl_teachers|wl_subjects)\b", sql, re.I)
+    # ALTER บนตารางเดิมมีได้ตัวเดียว: คอลัมน์ว่างได้ sealed ของปุ่มดูรหัส (ไม่มีดัชนี ไม่มีค่าตั้งต้น ไม่เขียนทับแถวเดิม)
+    assert re.findall(r"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(wl_codes|wl_teachers|wl_subjects)\b(.*)", sql, re.I) == [
+        ("wl_codes", " ADD COLUMN IF NOT EXISTS sealed bytea;")]
     # งานที่ 2 ปรับรูป: แถวของรอบอ้างบรรทัดหลักสูตร · ครูของตัวเลือกแทน wl_sets/wl_set_options
     for table in ("wl_rounds", "wl_rows", "wl_option_teachers", "wl_dept_status"):
         assert re.search(rf"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+{table}\s*\(", sql), table
