@@ -8,7 +8,7 @@
  */
 import {
   applyCode, buildCurriculumBody, buildLineBody, buildOptionBody, buildSetBody, classSort, codeMatch, curriculumChanges,
-  curriculumSummary, departmentName, departmentShow, missingRooms, parseSeedResult, forceConflict, groupCurricula, guessTerm, KIND_TEXT, levelOf, lineChanges,
+  curriculumSummary, departmentName, departmentShow, filterCurricula, missingRooms, parseSeedResult, forceConflict, groupCurricula, guessTerm, KIND_TEXT, levelOf, lineChanges,
   logLine, logParts, nextTerm, optionChanges, parseTerm, roomRange, roomsByLevel, searchSubjects, seedSummary,
   setChanges, SET_KIND_TEXT, subjectsWithCode, takenRooms, termChoices, termLabel, thaiDateTime,
   type Curriculum, type CurriculumLine, type LineForm, type SeedResult, type TermSet,
@@ -445,6 +445,24 @@ test("parseSeedResult: อ่านกลับได้ครบ · ค่า�
     JSON.stringify({ ...SEED, imported: { teachers: {} } }), JSON.stringify({ ...SEED, label: 1 })]) {
     eq(parseSeedResult(raw), null);
   }
+});
+
+test("ค้นหาหลักสูตร: ชื่อ ระดับ ห้อง (มี/ไม่มี ม.) หลายคำต้องตรงทุกคำ", () => {
+  const a = C({ name: "ม.5 SMTP วิทยาศาสตร์-คณิตศาสตร์", group_names: ["ม.5/1", "ม.5/2"] });
+  const b = C({ name: "ม.5 ภาษาอังกฤษ-ภาษาจีน", group_names: ["ม.5/10ก"] });
+  const c = C({ name: "ม.4 SMTP", level: "ม.4" });
+  const d = C({ name: "ม.5 ทั่วไป", group_names: ["ม.5/4"] });
+  eq(filterCurricula([d], "ม.4").length, 0);
+  eq(filterCurricula([d], "5/4").length, 1);
+  const names = (q: string) => filterCurricula([a, b, c], q).map((x) => x.name);
+  eq(names(""), [a.name, b.name, c.name]);
+  eq(names("smtp"), [a.name, c.name]);
+  eq(names("5/10ก"), [b.name]);
+  eq(names("ม.5/2"), [a.name]);
+  eq(names("ม.4"), [c.name]);
+  eq(names("smtp ม.5"), [a.name]);
+  eq(names("ภาษา จีน"), [b.name]);
+  eq(names("ไม่มีแน่นอน"), []);
 });
 
 if (fails.length) {

@@ -265,6 +265,19 @@ export function groupCurricula(list: readonly Curriculum[]): { level: string | n
   }));
 }
 
+/** ค้นหาหลักสูตรจากชื่อ ระดับชั้น หมายเหตุ หรือห้อง · ไม่สนช่องว่าง/ตัวพิมพ์ · "4/1" ตรงกับ "ม.4/1" · หลายคำ = ต้องตรงทุกคำ */
+export function filterCurricula<T extends Curriculum>(list: readonly T[], query: string): T[] {
+  const norm = (v: string) => v.toLowerCase().replace(/\s+/g, "");
+  const bare = (v: string) => v.replace(/ม\./g, "");
+  const words = query.trim().split(/\s+/).map(norm).filter(Boolean);
+  if (words.length === 0) return [...list];
+  return list.filter((c) => {
+    const hay = [c.name, c.level ?? "", curriculumLevel(c) ?? "", c.note ?? "", ...c.group_names].map(norm);
+    // คำที่เป็นห้อง (มี /) เทียบแบบตัด "ม." ทั้งสองฝั่ง · คำอื่นเทียบตรง ๆ ("ม.4" จึงไม่ไปตรงห้อง ม.5/4)
+    return words.every((w) => hay.some((h) => h.includes(w) || (w.includes("/") && bare(h).includes(bare(w)))));
+  });
+}
+
 // ---- ฟอร์ม ----
 // ตรวจไว้ก่อนส่งเพื่อให้ผู้ใช้เห็นข้อความทันที · เซิร์ฟเวอร์ตรวจซ้ำเสมอ (คาบ 0–99 · หน่วยกิต 0–99)
 
