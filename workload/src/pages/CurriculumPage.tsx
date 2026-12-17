@@ -2,7 +2,7 @@ import { CurriculumImport } from "./CurriculumImport";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { apiErrorText, listDepartments, listSubjects } from "../api";
 import {
-  curriculumSummary, departmentShow, filterCurricula, formatNumber, groupCurricula, guessTerm, KIND_TEXT, logParts, nextTerm,
+  curriculumSummary, departmentShow, filterCurricula, formatCredits, formatNumber, groupCurricula, guessTerm, KIND_TEXT, logParts, nextTerm,
   parseTerm, roomRange, searchSubjects, SET_KIND_TEXT, termChoices, termLabel,
   type Curriculum, type CurriculumLine, type LogEntry, type RefItem, type SeedResult, type SubjectHit, type Term,
   type TermSet, type TermSetOption,
@@ -547,9 +547,7 @@ function SearchResults(props: {
 
 // ---- รายการหลักสูตร (การ์ดจัดตามระดับชั้น) ----
 
-function credits(n: number): string {
-  return n.toLocaleString("th-TH", { maximumFractionDigits: 2 });
-}
+const credits = formatCredits;
 
 type ListView = "cards" | "table";
 const VIEW_KEY = "wl.curriculum.view";
