@@ -2,7 +2,7 @@
 // curriculum.ts (ไฟล์ล้วนอีกไฟล์ ไม่มี React/axios) — ระดับชั้นและการเรียงห้องต้องเป็นกฎเดียวกับหน้าหลักสูตรและเซิร์ฟเวอร์
 // ป้ายสถานะของรอบและของกลุ่มอยู่ที่นี่ที่เดียว (แผน "สัญญาที่ทุก task ใช้ร่วมกัน") · ตัวเลขของกลุ่มนับเป็น "รายการ"
 // = แถววิชา + ตัวเลือกคาบเสรี/กิจกรรมของกลุ่ม ตาม wl_fill_counts ของเซิร์ฟเวอร์ (ชื่อคีย์ rows แต่รวมตัวเลือกด้วย)
-import { classSort, KIND_TEXT, levelOf, type Term, type Unconverted } from "./curriculum";
+import { classSort, formatCredits, KIND_TEXT, levelOf, type Term, type Unconverted } from "./curriculum";
 import type { WlTeacher } from "./types";
 import type { Tone } from "./ui";
 
@@ -797,7 +797,7 @@ export function groupBySubject<R extends GroupRow>(rows: readonly R[]): SubjectG
 export function subjectLine(g: Pick<SubjectGroup<GroupRow>, "kind" | "credits" | "weekly" | "rows">): string {
   return [
     KIND_TEXT[g.kind],
-    ...(g.credits !== null ? [`${fmt(g.credits)} หน่วยกิต`] : []),
+    ...(g.credits !== null ? [`${formatCredits(g.credits)} หน่วยกิต`] : []),
     `${fmt(g.weekly)} คาบ/สัปดาห์`,
     `${fmt(g.rows.length)} ห้อง`,
   ].join(" · ");

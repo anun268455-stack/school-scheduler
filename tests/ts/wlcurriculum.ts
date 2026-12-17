@@ -8,7 +8,7 @@
  */
 import {
   applyCode, buildCurriculumBody, buildLineBody, buildOptionBody, buildSetBody, classSort, codeMatch, curriculumChanges,
-  curriculumSummary, departmentName, departmentShow, filterCurricula, missingRooms, parseSeedResult, forceConflict, groupCurricula, guessTerm, KIND_TEXT, levelOf, lineChanges,
+  curriculumSummary, departmentName, departmentShow, filterCurricula, formatCredits, missingRooms, parseSeedResult, forceConflict, groupCurricula, guessTerm, KIND_TEXT, levelOf, lineChanges,
   logLine, logParts, nextTerm, optionChanges, parseTerm, roomRange, roomsByLevel, searchSubjects, seedSummary,
   setChanges, SET_KIND_TEXT, subjectsWithCode, takenRooms, termChoices, termLabel, thaiDateTime,
   type Curriculum, type CurriculumLine, type LineForm, type SeedResult, type TermSet,
@@ -463,6 +463,10 @@ test("ค้นหาหลักสูตร: ชื่อ ระดับ ห�
   eq(names("smtp ม.5"), [a.name]);
   eq(names("ภาษา จีน"), [b.name]);
   eq(names("ไม่มีแน่นอน"), []);
+});
+
+test("หน่วยกิตมีจุดทศนิยมเสมอ", () => {
+  eq([1, 1.5, 0.5, 0, 13.5, 0.25, 16].map(formatCredits), ["1.0", "1.5", "0.5", "0.0", "13.5", "0.25", "16.0"]);
 });
 
 if (fails.length) {

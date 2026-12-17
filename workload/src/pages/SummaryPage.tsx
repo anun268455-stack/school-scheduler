@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { apiErrorText, listDepartments, listTeachers } from "../api";
-import { departmentName, formatNumber } from "../curriculum";
+import { departmentName, formatCredits, formatNumber } from "../curriculum";
 import { ROUND_STATUS_TEXT, type Round, type TeacherLoad } from "../round";
 import { getRoundItems, getRoundLoads, type RoundItems } from "../roundApi";
 import {
@@ -30,6 +30,7 @@ const COUNT_NOTE =
 const CO_TEACHER_NOTE = "ครูผู้สอน 2 คือครูสอนร่วม — ครูอีกคนที่เข้าสอนห้องนั้นด้วยกัน (นับคาบให้ทั้งสองคน)";
 
 const num = (n: number | null): string => (n === null ? "—" : formatNumber(n));
+const cred = (n: number | null): string => (n === null ? "—" : formatCredits(n));
 
 // ความกว้างคอลัมน์ (%) — ตารางเป็น table-layout: fixed (.sheet-table/.sheet-col ใน index.css) ทั้งบนจอและกระดาษ
 // ถ้าปล่อยเบราว์เซอร์จัดเอง ช่วงห้องยาว ๆ ของชุดคาบเสรีกินที่จนชื่อครูถูกบีบเป็นสองบรรทัด · จอแคบกว่า 880px เลื่อนในกรอบตาราง
@@ -302,7 +303,7 @@ function SubjectSheetView(props: { blocks: SubjectBlock[] }) {
                       </>
                     )}
                   </td>
-                  <td className={`${TD} text-right tabular-nums`}>{i === 0 ? num(b.credits) : ""}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{i === 0 ? cred(b.credits) : ""}</td>
                   <td className={`${TD} text-right tabular-nums`}>{i === 0 ? num(b.weekly) : ""}</td>
                   <td className={TD}>{i === 0 ? b.kindLabel : ""}</td>
                   <td className={TD}>{l.room}</td>
@@ -326,7 +327,7 @@ function SubjectSheetView(props: { blocks: SubjectBlock[] }) {
               <span className="min-w-0 break-words">{b.name}</span>
             </div>
             <p className="mt-0.5 text-sm text-muted">
-              {b.kindLabel} · {num(b.credits)} นก. · {num(b.weekly)} คาบ/สัปดาห์ · ภาคเรียนที่ {b.semester}
+              {b.kindLabel} · {cred(b.credits)} นก. · {num(b.weekly)} คาบ/สัปดาห์ · ภาคเรียนที่ {b.semester}
             </p>
             {b.setText && <p className="text-sm text-muted">{b.setText}</p>}
             <ul className="mt-2 divide-y divide-line2 text-[15px]">
@@ -400,7 +401,7 @@ function TeacherSheetView(props: { blocks: TeacherBlock[] }) {
                             </>
                           )}
                         </td>
-                        <td className={`${TD} text-right tabular-nums`}>{head ? num(s.credits) : ""}</td>
+                        <td className={`${TD} text-right tabular-nums`}>{head ? cred(s.credits) : ""}</td>
                         <td className={TD}>{head ? s.kindLabel : ""}</td>
                         <td className={TD}>{l.room}</td>
                         <td className={`${TD} text-right tabular-nums`}>{formatNumber(l.weekly)}</td>
@@ -441,7 +442,7 @@ function TeacherSheetView(props: { blocks: TeacherBlock[] }) {
                     <span className="shrink-0 tabular-nums">{formatNumber(s.periods)} คาบ</span>
                   </div>
                   <p className="text-sm text-muted">
-                    {s.kindLabel} · {num(s.credits)} นก. · {s.lines.map((l) => l.room).join(" ")} · {formatNumber(s.lines[0].weekly)} คาบ/สัปดาห์
+                    {s.kindLabel} · {cred(s.credits)} นก. · {s.lines.map((l) => l.room).join(" ")} · {formatNumber(s.lines[0].weekly)} คาบ/สัปดาห์
                   </p>
                   {s.setText && <p className="text-sm text-muted">{s.setText}</p>}
                 </li>

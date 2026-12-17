@@ -733,6 +733,24 @@ function SubjectCard(props: {
   const bodyId = useId();
   const done = g.rows.filter((r) => rowState(r) === "done").length;
   const hidden = g.rows.length - props.rows.length;
+  // แถวที่ติ๊กไว้ในการ์ดนี้ (ที่อยู่บนจอ) — แก้แถวที่ติ๊กอยู่แถวหนึ่ง = แก้ทุกแถวที่ติ๊กพร้อมกัน ("ทำทีเดียว ไม่ต้องทำหลายครั้ง")
+  const picked = props.editable ? props.rows.filter((r) => props.selected.has(r.id)).map((r) => r.id) : [];
+  const { save, rows: cardRows } = props;
+  const applyPeers = useCallback(
+    async (ids: number[], fields: Partial<RoundRow>): Promise<string | null> => {
+      const errors: string[] = [];
+      for (const id of ids) {
+        const r = cardRows.find((x) => x.id === id);
+        if (!r) continue;
+        const patch = rowPatch(r, fields);
+        if (Object.keys(patch).length === 0) continue;
+        const err = await save(id, patch);
+        if (err) errors.push(`${r.group_name}: ${err}`);
+      }
+      return errors.length ? errors.join(" · ") : null;
+    },
+    [save, cardRows],
+  );
   return (
     <Card as="section" pad={false} aria-label={`${g.code} ${g.name}`} data-testid={`subject-${g.key}`}>
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-5 sm:py-4">
@@ -783,7 +801,9 @@ function SubjectCard(props: {
               <RowItem key={r.id} row={r} editable={props.editable} selected={props.selected.has(r.id)}
                 onSelect={props.onSelect} kit={props.kit} save={props.save} curriculum={several && r.curriculum_name !== r.group_name}
                 pending={props.pendings.get(r.id) ?? null} onPending={props.onPending}
-                draftReset={props.draftResets.get(r.id) ?? 0} />
+                draftReset={props.draftResets.get(r.id) ?? 0}
+                peers={props.selected.has(r.id) ? picked.filter((id) => id !== r.id) : []}
+                bulk={props.bulk} applyPeers={applyPeers} />
             ))}
           </ul>
           {hidden > 0 && (
@@ -898,8 +918,12 @@ const RowItem = memo(function RowItem(props: {
   onPending: (id: number, fn: (p: PendingEdit | null) => PendingEdit | null) => void;
   /** เพิ่มขึ้นเมื่อ "ใส่ครูให้แถวที่เลือก" ใส่ครูให้แถวนี้สำเร็จขณะมีร่างครู — หน้าปล่อยร่างในที่เก็บแล้ว แถวล้างข้อความผิดพลาดของร่างนั้น */
   draftReset: number;
+  /** แถวอื่นที่ติ๊กไว้ในการ์ดเดียวกัน (ว่างเมื่อแถวนี้ไม่ได้ติ๊ก) — เลือกครู/แก้/คาบคู่ของแถวนี้ใช้กับแถวเหล่านี้ด้วย */
+  peers: number[];
+  bulk: (ids: number[], set: Pick<RowPatch, "teacher_id" | "confirmed">) => Promise<string | null>;
+  applyPeers: (ids: number[], fields: Partial<RoundRow>) => Promise<string | null>;
 }) {
-  const { row, kit, editable, onPending } = props;
+  const { row, kit, editable, onPending, peers } = props;
   // ค่าที่ค้างของแถว (round.ts): ครูที่เลือกแล้วแต่ยังไม่กดบันทึกครู (ร่าง) · คาบคู่ที่บันทึกไม่สำเร็จ — คงอยู่บนจอ ไม่ถูกแทนด้วย
   // ค่าจากเซิร์ฟเวอร์เงียบ ๆ แต่แต่ละช่องใช้ได้เฉพาะขณะที่แถวบนเซิร์ฟเวอร์ยังเป็นสถานะเดิมของช่องนั้น (settlePending) —
   // ยืนยัน/ใส่ครูทีละหลายแถวแล้วแถวเปลี่ยน จอต้องแสดงครูที่เซิร์ฟเวอร์ยืนยันจริง ไม่ใช่ร่างคู่กับ "ยืนยันแล้ว"
@@ -936,14 +960,19 @@ const RowItem = memo(function RowItem(props: {
         setDetail(null);
       }
     };
-    if (Object.keys(patch).length === 0) {
+    if (Object.keys(patch).length === 0 && !(peers.length > 0 && (from === "detail" || from === "double"))) {
       finish();
       return;
     }
     busy.current = true;
     setSaving(true);
     setError(null);
-    const err = await props.save(row.id, patch);
+    let err = await props.save(row.id, patch);
+    // แก้รายละเอียด/คาบคู่ของแถวที่ติ๊กอยู่ → ใช้ค่าเดียวกันกับแถวอื่นที่ติ๊กไว้ด้วย (ยืนยันทีละแถวไม่พ่วง)
+    if (!err && peers.length > 0 && (from === "detail" || from === "double")) {
+      const peerErr = await props.applyPeers(peers, fields);
+      if (peerErr) err = `แถวนี้บันทึกแล้ว แต่แถวที่ติ๊กไว้บางแถวบันทึกไม่สำเร็จ — ${peerErr}`;
+    }
     busy.current = false;
     setSaving(false);
     if (err) setError(err);
@@ -957,7 +986,21 @@ const RowItem = memo(function RowItem(props: {
   };
   const draft = teacherDraft(row, live);
   const saveTeacher = () => {
-    if (draft && editable && !saving) void commit({ teacher_id: draft.teacher_id }, "teacher");
+    if (!draft || !editable || saving || busy.current) return;
+    if (peers.length === 0) {
+      void commit({ teacher_id: draft.teacher_id }, "teacher");
+      return;
+    }
+    // แถวที่ติ๊กไว้หลายแถว: ใส่ครูคนนี้ให้ทุกแถวที่ติ๊กในคำขอเดียว (กฎเดียวกับ "ใส่ครูให้แถวที่เลือก" — ร่างของแถวเหล่านั้นถูกแทน)
+    busy.current = true;
+    setSaving(true);
+    setError(null);
+    void props.bulk([row.id, ...peers], { teacher_id: draft.teacher_id }).then((err) => {
+      busy.current = false;
+      setSaving(false);
+      if (err) setError(err);
+      else onPending(row.id, (p) => releasePending(p, ["teacher_id"]));
+    });
   };
   const cancelTeacher = () => {
     onPending(row.id, (p) => releasePending(settlePending(p, row), ["teacher_id"]));
@@ -1024,7 +1067,7 @@ const RowItem = memo(function RowItem(props: {
                   <>
                     <Button size="sm" variant="primary" onClick={saveTeacher} disabled={saving} data-testid="save-teacher"
                       aria-label={`บันทึกครู ${row.group_name}`}>
-                      {saving ? "กำลังบันทึก..." : "บันทึกครู"}
+                      {saving ? "กำลังบันทึก..." : peers.length > 0 ? `บันทึกครูให้ ${fmt(peers.length + 1)} แถวที่ติ๊ก` : "บันทึกครู"}
                     </Button>
                     <Button size="sm" onClick={cancelTeacher} disabled={saving} data-testid="cancel-teacher"
                       aria-label={`ยกเลิกครูที่เลือก ${row.group_name}`}>
@@ -1032,8 +1075,8 @@ const RowItem = memo(function RowItem(props: {
                     </Button>
                     <span className="text-sm text-muted">
                       {draft.teacher_id === null
-                        ? "ยังไม่ได้บันทึก — บันทึกแล้วแถวนี้กลับเป็นยังไม่มีครู"
-                        : "ยังไม่ได้บันทึก — บันทึกแล้วนับว่ายืนยันครูคนนี้"}
+                        ? `ยังไม่ได้บันทึก — บันทึกแล้ว${peers.length > 0 ? "ทุกแถวที่ติ๊ก" : "แถวนี้"}กลับเป็นยังไม่มีครู`
+                        : `ยังไม่ได้บันทึก — บันทึกแล้วนับว่ายืนยันครูคนนี้${peers.length > 0 ? ` ทั้ง ${fmt(peers.length + 1)} แถวที่ติ๊ก` : ""}`}
                     </span>
                   </>
                 ) : (
@@ -1104,8 +1147,10 @@ const RowItem = memo(function RowItem(props: {
                 }} />
             </div>
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="submit" size="sm" variant="primary" disabled={lock}>{saving ? "กำลังบันทึก..." : "บันทึก"}</Button>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button type="submit" size="sm" variant="primary" disabled={lock}>
+              {saving ? "กำลังบันทึก..." : peers.length > 0 ? `บันทึกให้ ${fmt(peers.length + 1)} แถวที่ติ๊ก` : "บันทึก"}
+            </Button>
             <Button size="sm" onClick={discard} disabled={saving}>{editable ? "ยกเลิก" : "ทิ้งค่าที่ยังไม่ได้บันทึก"}</Button>
           </div>
         </form>

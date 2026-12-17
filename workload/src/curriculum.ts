@@ -121,6 +121,11 @@ export function formatNumber(n: number): string {
   return n.toLocaleString("th-TH");
 }
 
+/** หน่วยกิตมีจุดทศนิยมเสมอ: 1 → "1.0" · 1.5 → "1.5" · 0.25 → "0.25" (แบบที่โรงเรียนเขียนในหลักสูตร) */
+export function formatCredits(n: number): string {
+  return n.toLocaleString("th-TH", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+}
+
 // ---- ระดับชั้นและการเรียงห้อง ----
 
 // กฎเดียวกับ wl_level_of ของเซิร์ฟเวอร์ — ระดับที่หน้าเดาต้องตรงกับที่เซิร์ฟเวอร์เดาตอนสร้างหลักสูตร
