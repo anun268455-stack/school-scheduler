@@ -218,3 +218,32 @@ export function saveSeedSummary(r: SeedResult | null): void {
     // เก็บไม่ได้ — กล่องยังอยู่ระหว่างเปิดแท็บนี้ (state ของ App) แต่โหลดหน้าใหม่แล้วจะหาย
   }
 }
+
+// ---- นำเข้าหลักสูตร (จากไฟล์ Excel หรือดึงบางหลักสูตรจากภาคเรียนอื่น) ----
+
+export type ImportBody = { year: number; semester: number; confirm: boolean } & (
+  | { source: "file"; plans: import("./curriculumImport").ImportPlan[] }
+  | { source: "term"; from_year: number; from_semester: number; names: string[]; with_rooms: boolean }
+);
+export type ImportSummary = { name: string; level: string | null; rooms: string; lines: number; weekly: number; new_subjects: number };
+export type ImportResult = {
+  label: string;
+  counts: { curricula: number; lines: number; groups: number; new_subjects: number };
+  summary: ImportSummary[];
+  new_subjects: { code: string; name: string; department_id: number | null }[];
+  problems: string[];
+  warnings: string[];
+  done: boolean;
+};
+
+/** POST /curricula/import · confirm=false = ตัวอย่างอย่างเดียว ไม่เขียนอะไร */
+export async function importCurricula(body: ImportBody): Promise<ImportResult> {
+  const d = (await http.post("/workload/curricula/import", body)).data;
+  const c = d?.counts;
+  if (!isObject(d) || !isObject(c) || ![c.curricula, c.lines, c.groups, c.new_subjects].every(isCount)) fail("import counts");
+  if (!Array.isArray(d.problems) || !d.problems.every(isText) || !Array.isArray(d.warnings) || !d.warnings.every(isText)) {
+    fail("import problems");
+  }
+  if (!Array.isArray(d.summary) || !Array.isArray(d.new_subjects) || typeof d.done !== "boolean") fail("import summary");
+  return d as ImportResult;
+}

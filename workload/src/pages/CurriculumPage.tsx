@@ -1,3 +1,4 @@
+import { CurriculumImport } from "./CurriculumImport";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { apiErrorText, listDepartments, listSubjects } from "../api";
 import {
@@ -119,6 +120,7 @@ export default function CurriculumPage(props: {
   const [query, setQuery] = useState("");
   const [blank, setBlank] = useState(false);
   const [adding, setAdding] = useState<"curriculum" | "set" | null>(null);
+  const [importing, setImporting] = useState(false);
 
   // ---- งานเขียน: ทีละอย่าง · 409 ที่ต้องยืนยันซ้ำเปิดกล่องยืนยัน แล้วส่งซ้ำพร้อม force ----
   const [saving, setSaving] = useState(false);
@@ -172,6 +174,7 @@ export default function CurriculumPage(props: {
     setQuery("");
     setBlank(false);
     setAdding(null);
+    setImporting(false);
   };
 
   const data = view.data;
@@ -357,7 +360,12 @@ export default function CurriculumPage(props: {
             <p className="mt-1 text-sm text-muted">รอบอัตรากำลังของภาคเรียนนี้ปิดแล้ว หลักสูตรอ่านอย่างเดียวตอนนี้ — ผู้ดูแลระบบเปิดรอบให้แก้กลางเทอมได้ เมื่อภาคเรียนนี้เป็นภาคที่เปิดอยู่ในโปรแกรมจัดตาราง</p>
           )}
         </div>
-        {terms !== null && term && <TermPicker admin={admin} term={term} choices={choices} onPick={pickTerm} disabled={saving} />}
+        <div className="flex flex-wrap items-end gap-2">
+          {kit && !importing && (
+            <Button onClick={() => setImporting(true)} disabled={saving}>นำเข้าหลักสูตร</Button>
+          )}
+          {terms !== null && term && <TermPicker admin={admin} term={term} choices={choices} onPick={pickTerm} disabled={saving} />}
+        </div>
       </div>
       {terms?.error && term && (
         <div className="mb-4">
@@ -380,6 +388,7 @@ export default function CurriculumPage(props: {
       {admin && seed && term && seed.year === term.year && seed.semester === term.semester && (
         <SeedSummary result={seed} onClose={() => props.onSeedSummary(null)} />
       )}
+      {kit && importing && <CurriculumImport key={`${kit.term.year}-${kit.term.semester}`} kit={kit} onClose={() => setImporting(false)} />}
       {body}
       {confirm && (
         <ForceConfirm message={confirm.message} onYes={() => confirm.answer(true)} onNo={() => confirm.answer(false)} />

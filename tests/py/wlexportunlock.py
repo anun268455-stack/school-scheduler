@@ -584,6 +584,9 @@ def _route_calls(db, ns):
         "wl_dept_return": (ADMIN, lambda: mock_api.wl_dept_return(rid, dept, REQ, {"note": "แก้"})),
         "wl_curricula_seed": (ADMIN, lambda: mock_api.wl_curricula_seed(
             REQ, {"year": y, "semester": s, "source": "copy", "from_year": 2569, "from_semester": 1})),
+        "wl_curricula_import": (ADMIN, lambda: mock_api.wl_curricula_import(
+            REQ, {"year": y, "semester": s, "source": "file", "confirm": True,
+                  "plans": [{"name": "นำเข้า", "rooms": [], "lines": [{"code": "ท99999", "name": "ใหม่", "weekly": 1}]}]})),
         "wl_curricula_create": (ADMIN, lambda: mock_api.wl_curricula_create(
             REQ, {"year": y, "semester": s, "name": "ใหม่", "group_ids": [8]})),
         "wl_curricula_update": (ADMIN, lambda: mock_api.wl_curricula_update(t["curriculum"]["id"], REQ, None, {"note": "x"})),
