@@ -21,13 +21,18 @@ export function setupFormError(f: SetupForm): string | null {
   return null;
 }
 
-// รูปแถวที่ GET /api/workload/codes ส่งมา (ไม่มีตัวรหัสเลย มีแต่สถานะ)
+// รูปแถวที่ GET /api/workload/codes ส่งมา (ไม่มีตัวรหัสเลย มีแต่สถานะ · ตัวรหัสขอทีละแถวด้วยปุ่ม "ดูรหัส")
+// viewable/view_reason ไม่มีในเซิร์ฟเวอร์รุ่นก่อน → ถือว่าดูไม่ได้
+export type ViewReason = "no_key" | "not_sealed";
 export type CodeEntry = {
   id: number;
   role: "admin" | "head";
   department_id: number | null;
   label: string;
   active: boolean;
+  viewable?: boolean;
+  view_reason?: ViewReason | null;
+  view_note?: string | null;
 };
 
 export type CodeStatus = "unset" | "active" | "disabled";
@@ -40,7 +45,22 @@ export type CodeRow = {
   // null = ยังไม่มีแถวรหัสในเซิร์ฟเวอร์ (ปุ่ม "ตั้งรหัส" ใช้ POST) · มีค่า = ใช้ PUT
   codeId: number | null;
   status: CodeStatus;
+  // กดดูรหัสได้ไหม · viewReason/viewNote = เหตุที่ยังดูไม่ได้ (null เมื่อดูได้ หรือยังไม่มีรหัส)
+  viewable: boolean;
+  viewReason: ViewReason | null;
+  viewNote: string | null;
 };
+
+const viewOf = (e: CodeEntry | undefined) => ({
+  viewable: e?.viewable === true,
+  viewReason: e && e.viewable !== true ? (e.view_reason ?? null) : null,
+  viewNote: e && e.viewable !== true ? (e.view_note ?? null) : null,
+});
+
+// ไม่ได้ตั้งกุญแจบน Render = ทุกแถวดูไม่ได้ด้วยเหตุเดียวกัน → หน้าแสดงข้อความนี้ครั้งเดียวแทนการซ้ำทุกแถว
+export function keyMissingNote(rows: readonly CodeRow[]): string | null {
+  return rows.find((r) => r.viewReason === "no_key")?.viewNote ?? null;
+}
 
 const statusOf = (e: CodeEntry | undefined): CodeStatus =>
   e === undefined ? "unset" : e.active ? "active" : "disabled";
@@ -60,14 +80,14 @@ export function buildCodeRows(
   const admin = take(codes.find((c) => c.role === "admin"));
   const rows: CodeRow[] = [{
     key: "admin", kind: "admin", departmentId: null, name: "ผู้ดูแลระบบ",
-    codeId: admin?.id ?? null, status: statusOf(admin),
+    codeId: admin?.id ?? null, status: statusOf(admin), ...viewOf(admin),
   }];
 
   for (const d of departments) {
     const e = take(codes.find((c) => c.role === "head" && c.department_id === d.id && !used.has(c.id)));
     rows.push({
       key: `dept-${d.id}`, kind: "head", departmentId: d.id, name: d.name,
-      codeId: e?.id ?? null, status: statusOf(e),
+      codeId: e?.id ?? null, status: statusOf(e), ...viewOf(e),
     });
   }
 
@@ -76,7 +96,7 @@ export function buildCodeRows(
     const where = c.department_id === null ? "ไม่ได้ผูกกลุ่มสาระ" : `กลุ่มสาระที่ไม่มีแล้ว รหัส ${c.department_id}`;
     rows.push({
       key: `code-${c.id}`, kind: "orphan", departmentId: c.department_id,
-      name: `${c.label} (${where})`, codeId: c.id, status: statusOf(c),
+      name: `${c.label} (${where})`, codeId: c.id, status: statusOf(c), ...viewOf(c),
     });
   }
   return rows;

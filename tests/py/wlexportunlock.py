@@ -557,7 +557,7 @@ def test_round_text_is_computed_from_the_open_term():
 # ── รอบที่ส่งแล้ว: ทุก route ที่เขียนรอบ/หลักสูตรของภาคเรียนนั้น → 409 ─────────────────
 _ROUTE_RE = re.compile(r'@app\.(post|put|delete)\("(/api/workload/[^"]+)"\)\s*\ndef (\w+)\(')
 # route เขียนของเว็บลงอัตรากำลังที่ไม่ได้เขียนรอบหรือหลักสูตรของภาคเรียนใด (ทะเบียน · รหัส · ล็อกอิน)
-_NOT_ROUND = {"wl_login", "wl_logout", "wl_setup", "wl_codes_create", "wl_codes_update", "wl_teachers_create",
+_NOT_ROUND = {"wl_login", "wl_logout", "wl_setup", "wl_codes_create", "wl_codes_update", "wl_codes_reveal", "wl_teachers_create",
               "wl_teachers_update", "wl_subjects_create", "wl_subjects_update", "wl_teachers_import", "wl_subjects_import"}
 # ทาง ข.: route ที่ตั้งใจเปิดรอบที่ส่งแล้วให้แก้กลางเทอม (ไม่ใช่ทุกฉากจะ 409 — ดูในตัวทดสอบ)
 _AMEND = {"wl_rounds_amend"}

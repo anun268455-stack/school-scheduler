@@ -1470,7 +1470,8 @@ def test_schema_round_rows_reference_curriculum_lines():
         "wl_codes_one_admin", "wl_codes_one_per_dept"}
     alters = re.findall(r"ALTER\s+TABLE\s+(\S+)\s+(.*)", sql, re.I)
     assert [(t, rest.split()[:5]) for t, rest in alters] == [
-        ("wl_rounds", ["ADD", "COLUMN", "IF", "NOT", "EXISTS"])] * 5, alters     # + ทาง ข. amending_since
+        ("wl_rounds", ["ADD", "COLUMN", "IF", "NOT", "EXISTS"])] * 5 + [
+        ("wl_codes", ["ADD", "COLUMN", "IF", "NOT", "EXISTS"])], alters  # + ทาง ข. amending_since + สำเนาล็อกของปุ่มดูรหัส
     for stmt in re.findall(r"CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+(\S+)", sql, re.I):
         assert stmt.upper() == "IF", stmt
     # ลำดับ: ตารางที่ถูกอ้างต้องสร้างก่อนตารางที่อ้างมัน

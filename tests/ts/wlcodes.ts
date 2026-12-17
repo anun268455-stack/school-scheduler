@@ -5,7 +5,7 @@
  * และแถวผู้ดูแลระบบต้องอยู่บนสุดเสมอ
  */
 import {
-  buildCodeRows, codeLengthError, MIN_CODE_LENGTH, setupFormError, type CodeEntry,
+  buildCodeRows, codeLengthError, keyMissingNote, MIN_CODE_LENGTH, setupFormError, type CodeEntry,
 } from "../../workload/src/codes.ts";
 
 const fails: string[] = [];
@@ -138,6 +138,32 @@ test("รายการกลุ่มสาระว่าง แต่มี�
 
 test("ไม่มีกลุ่มสาระเลย ก็ยังมีแถว admin", () => {
   eq(buildCodeRows([], [ADMIN]).length, 1);
+});
+
+test("ปุ่มดูรหัส: แถวที่เซิร์ฟเวอร์บอกว่าดูได้ / ตั้งก่อนมีปุ่ม / ยังไม่ตั้ง", () => {
+  const rows = buildCodeRows(DEPTS, [
+    { ...ADMIN, viewable: true, view_reason: null, view_note: null },
+    { ...head(2, 1), viewable: false, view_reason: "not_sealed", view_note: "ตั้งก่อนมีปุ่มดูรหัส" },
+  ]);
+  eq(rows.map((r) => r.viewable), [true, false, false, false]);
+  eq(rows.map((r) => r.viewReason), [null, "not_sealed", null, null]);
+  eq(rows[1].viewNote, "ตั้งก่อนมีปุ่มดูรหัส");
+  eq(keyMissingNote(rows), null);
+});
+
+test("ปุ่มดูรหัส: เซิร์ฟเวอร์รุ่นเก่าไม่มีช่อง viewable = ดูไม่ได้ ไม่ล้ม", () => {
+  const rows = buildCodeRows(DEPTS, [ADMIN, head(2, 1)]);
+  eq(rows.map((r) => r.viewable), [false, false, false, false]);
+  eq(rows.map((r) => r.viewReason), [null, null, null, null]);
+});
+
+test("ปุ่มดูรหัส: ไม่ได้ตั้งกุญแจ = ข้อความเดียวระดับหน้า", () => {
+  const note = "ยังไม่ได้ตั้งกุญแจ WORKLOAD_CODE_KEY";
+  const rows = buildCodeRows(DEPTS, [
+    { ...ADMIN, viewable: false, view_reason: "no_key", view_note: note },
+    { ...head(2, 1), viewable: false, view_reason: "no_key", view_note: note },
+  ]);
+  eq(keyMissingNote(rows), note);
 });
 
 if (fails.length) {

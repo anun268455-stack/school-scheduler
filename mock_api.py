@@ -13957,6 +13957,7 @@ ALTER TABLE wl_rounds ADD COLUMN IF NOT EXISTS exported_term_id bigint;
 ALTER TABLE wl_rounds ADD COLUMN IF NOT EXISTS exported_label text;
 ALTER TABLE wl_rounds ADD COLUMN IF NOT EXISTS export_report jsonb;
 ALTER TABLE wl_rounds ADD COLUMN IF NOT EXISTS amending_since timestamptz;
+ALTER TABLE wl_codes ADD COLUMN IF NOT EXISTS sealed bytea;
 CREATE TABLE IF NOT EXISTS wl_plan_updates (
     id        bigserial PRIMARY KEY,
     round_id  bigint,
@@ -14071,8 +14072,9 @@ def wl_health() -> dict[str, Any]:
 
 
 # ── เว็บลงอัตรากำลัง: รหัสเข้า · session · route ล็อกอิน ─────────────────────────
-# รหัสเข้าเก็บเป็นแฮชเท่านั้น ไม่มี route ใดคืนรหัสจริง ไม่ log และไม่ใส่ในข้อความผิดพลาด
-# ทุกการเทียบความลับใช้ hmac.compare_digest
+# รหัสเข้าใช้แฮชตรวจตอนล็อกอิน · สำเนาที่ admin กดดูได้เก็บใน wl_codes.sealed แบบล็อกด้วยกุญแจ
+# WORKLOAD_CODE_KEY ของ Render (ไม่อยู่ในฐานข้อมูล) · route เดียวที่คืนรหัสจริงคือ wl_codes_reveal (admin เท่านั้น)
+# ไม่ log รหัส และไม่ใส่ในข้อความผิดพลาด · ทุกการเทียบความลับใช้ hmac.compare_digest
 WL_CODE_MIN_LEN: int = 6
 WL_HASH_ROUNDS: int = 200_000
 WL_SESSION_HOURS: int = 12
@@ -14092,6 +14094,88 @@ def _wl_utf8(text: str) -> bytes | None:
 
 def wl_hash(code: str, salt: bytes) -> bytes:
     return _hashlib.pbkdf2_hmac("sha256", code.encode(), bytes(salt), WL_HASH_ROUNDS)
+
+
+# ── สำเนารหัสที่ admin กดดูได้ ─────────────────────────────────────────────
+# ใช้ไลบรารีมาตรฐานเท่านั้น (ตัวทดสอบรันโดยไม่ลง dependency): HMAC-SHA256 เป็นตัวสร้างกระแสกุญแจแบบนับ (CTR)
+# แล้ว encrypt-then-MAC ด้วย HMAC-SHA256 อีกกุญแจหนึ่ง · กุญแจทั้งสองได้จาก PBKDF2 ของ WORKLOAD_CODE_KEY
+# ฐานข้อมูลหรือไฟล์สำรองที่หลุดไปโดยไม่มีกุญแจจึงอ่านรหัสไม่ออก และแก้สำเนาโดยไม่มีกุญแจจะเปิดไม่ผ่าน
+WL_CODE_KEY_ENV: str = "WORKLOAD_CODE_KEY"
+WL_CODE_KEY_MIN_LEN: int = 16
+_WL_SEAL_VERSION: bytes = b"\x01"
+_WL_SEAL_SALT: bytes = b"school-scheduler/wl-code-seal/v1"
+_WL_SEAL_KEYS: dict[str, tuple[bytes, bytes]] = {}
+WL_KEY_MISSING: str = (f"ยังไม่ได้ตั้งกุญแจ {WL_CODE_KEY_ENV} ใน Environment ของ Render "
+                       f"(ยาวอย่างน้อย {WL_CODE_KEY_MIN_LEN} ตัวอักษร) จึงยังดูรหัสไม่ได้")
+WL_NOT_SEALED: str = "รหัสนี้ตั้งก่อนมีปุ่มดูรหัส — กด ตั้งรหัสใหม่ หนึ่งครั้ง แล้วจะกดดูได้"
+WL_SEAL_BROKEN: str = ("เปิดสำเนารหัสนี้ไม่ได้ (กุญแจบน Render อาจถูกเปลี่ยน) — "
+                       "กด ตั้งรหัสใหม่ แล้วจะกดดูได้อีกครั้ง")
+
+
+def wl_seal_keys(secret: Any) -> tuple[bytes, bytes] | None:
+    """(กุญแจเข้ารหัส, กุญแจตรวจ) จากค่ากุญแจบน Render หรือ None เมื่อไม่ได้ตั้ง/สั้นเกินไป"""
+    if not isinstance(secret, str) or len(secret.strip()) < WL_CODE_KEY_MIN_LEN:
+        return None
+    raw = _wl_utf8(secret.strip())
+    if raw is None:
+        return None
+    keys = _WL_SEAL_KEYS.get(secret)
+    if keys is None:
+        k = _hashlib.pbkdf2_hmac("sha256", raw, _WL_SEAL_SALT, WL_HASH_ROUNDS, dklen=64)
+        keys = (k[:32], k[32:])
+        _WL_SEAL_KEYS.clear()  # เก็บแค่กุญแจปัจจุบัน
+        _WL_SEAL_KEYS[secret] = keys
+    return keys
+
+
+def _wl_seal_stream(enc_key: bytes, nonce: bytes, n: int) -> bytes:
+    out = bytearray()
+    counter = 0
+    while len(out) < n:
+        out += _hmac.new(enc_key, nonce + counter.to_bytes(4, "big"), _hashlib.sha256).digest()
+        counter += 1
+    return bytes(out[:n])
+
+
+def wl_seal(code: str, keys: tuple[bytes, bytes]) -> bytes:
+    enc_key, mac_key = keys
+    nonce = _secrets.token_bytes(16)
+    pt = code.encode()
+    ct = bytes(a ^ b for a, b in zip(pt, _wl_seal_stream(enc_key, nonce, len(pt))))
+    body = _WL_SEAL_VERSION + nonce + ct
+    return body + _hmac.new(mac_key, body, _hashlib.sha256).digest()
+
+
+def wl_unseal(blob: Any, keys: tuple[bytes, bytes]) -> str | None:
+    """รหัสจริง หรือ None เมื่อกุญแจไม่ตรง/สำเนาถูกแก้/รูปแบบไม่รู้จัก"""
+    enc_key, mac_key = keys
+    blob = bytes(blob) if blob is not None else b""
+    if len(blob) < 1 + 16 + 32 or blob[:1] != _WL_SEAL_VERSION:
+        return None
+    body, tag = blob[:-32], blob[-32:]
+    if not _hmac.compare_digest(_hmac.new(mac_key, body, _hashlib.sha256).digest(), tag):
+        return None
+    nonce, ct = body[1:17], body[17:]
+    pt = bytes(a ^ b for a, b in zip(ct, _wl_seal_stream(enc_key, nonce, len(ct))))
+    try:
+        return pt.decode()
+    except UnicodeDecodeError:
+        return None
+
+
+def _wl_seal_or_none(code: str) -> bytes | None:
+    """สำเนาล็อกของรหัสใหม่ · ไม่มีกุญแจ = ไม่เก็บสำเนา (ตั้งรหัสยังใช้ได้ตามปกติ แค่กดดูไม่ได้)"""
+    keys = wl_seal_keys(_os.environ.get(WL_CODE_KEY_ENV))
+    return wl_seal(code, keys) if keys else None
+
+
+def wl_code_view_note(sealed: Any, keys: tuple[bytes, bytes] | None) -> str | None:
+    """เหตุที่ยังกดดูรหัสแถวนี้ไม่ได้ หรือ None เมื่อดูได้ (ไม่ถอดจริง — แค่บอกสถานะในรายการ)"""
+    if keys is None:
+        return WL_KEY_MISSING
+    if sealed is None:
+        return WL_NOT_SEALED
+    return None
 
 
 def wl_normalize_code(raw: str) -> str:
@@ -14278,9 +14362,10 @@ def _wl_fail_record(kind: str) -> None:
 
 
 def _wl_code_rows(cur, exclude_id: int | None = None) -> list[dict[str, Any]]:
-    cur.execute("SELECT id, role, department_id, label, salt, hash, active FROM wl_codes ORDER BY id")
+    cur.execute("SELECT id, role, department_id, label, salt, hash, active, sealed FROM wl_codes ORDER BY id")
     return [{"id": r[0], "role": r[1], "department_id": r[2], "label": r[3],
-             "salt": bytes(r[4]), "hash": bytes(r[5]), "active": r[6]}
+             "salt": bytes(r[4]), "hash": bytes(r[5]), "active": r[6],
+             "sealed": bytes(r[7]) if r[7] is not None else None}
             for r in cur.fetchall() if r[0] != exclude_id]
 
 
@@ -14352,9 +14437,9 @@ def _wl_is_unique_violation(e: Exception) -> bool:
 def _wl_insert_code(cur, role: str, department_id: int | None, label: str, code: str) -> int:
     salt = _secrets.token_bytes(16)
     try:
-        cur.execute("INSERT INTO wl_codes (role, department_id, label, salt, hash) "
-                    "VALUES (%s, %s, %s, %s, %s) RETURNING id",
-                    (role, department_id, label, salt, wl_hash(code, salt)))
+        cur.execute("INSERT INTO wl_codes (role, department_id, label, salt, hash, sealed) "
+                    "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                    (role, department_id, label, salt, wl_hash(code, salt), _wl_seal_or_none(code)))
     except Exception as e:  # noqa: BLE001
         # ดัชนี unique เป็นด่านสุดท้ายเมื่อสองคำขอชนกัน — ตอบ 409 ไม่ใช่ 500
         if _wl_is_unique_violation(e):
@@ -14398,8 +14483,8 @@ def wl_setup(body: Any = Body(None)) -> dict[str, Any]:
         else:
             admin_id = admin["id"]
             salt = _secrets.token_bytes(16)
-            cur.execute("UPDATE wl_codes SET salt = %s, hash = %s, active = true WHERE id = %s",
-                        (salt, wl_hash(code, salt), admin_id))
+            cur.execute("UPDATE wl_codes SET salt = %s, hash = %s, sealed = %s, active = true WHERE id = %s",
+                        (salt, wl_hash(code, salt), _wl_seal_or_none(code), admin_id))
         _wl_drop_sessions(cur, admin_id)
         return {"ok": True}
 
@@ -14408,8 +14493,32 @@ def wl_setup(body: Any = Body(None)) -> dict[str, Any]:
 def wl_codes_list(request: Request) -> list[dict[str, Any]]:
     with _wl_db() as cur:
         wl_require_admin(request, cur)
-        return [{k: r[k] for k in ("id", "role", "department_id", "label", "active")}
-                for r in _wl_code_rows(cur)]
+        keys = wl_seal_keys(_os.environ.get(WL_CODE_KEY_ENV))
+        out = []
+        for r in _wl_code_rows(cur):
+            note = wl_code_view_note(r["sealed"], keys)
+            reason = None if note is None else ("no_key" if keys is None else "not_sealed")
+            out.append({**{k: r[k] for k in ("id", "role", "department_id", "label", "active")},
+                        "viewable": note is None, "view_reason": reason, "view_note": note})
+        return out
+
+
+@app.post("/api/workload/codes/{code_id}/reveal")
+def wl_codes_reveal(code_id: int, request: Request) -> Any:
+    """รหัสจริงของแถวนี้ให้ admin ดู · POST + no-store เพื่อไม่ให้เบราว์เซอร์หรือพร็อกซีเก็บไว้"""
+    with _wl_db() as cur:
+        wl_require_admin(request, cur)
+        row = next((r for r in _wl_code_rows(cur) if r["id"] == code_id), None)
+        if row is None:
+            raise HTTPException(404, "ไม่พบรหัสนี้")
+        keys = wl_seal_keys(_os.environ.get(WL_CODE_KEY_ENV))
+        note = wl_code_view_note(row["sealed"], keys)
+        if note is not None:
+            raise HTTPException(409, note)
+        code = wl_unseal(row["sealed"], keys)
+        if code is None:
+            raise HTTPException(409, WL_SEAL_BROKEN)
+        return JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/workload/codes")
@@ -14462,7 +14571,8 @@ def wl_codes_update(code_id: int, request: Request, body: Any = Body(None)) -> d
             if wl_code_taken(code, [r for r in rows if r["id"] != code_id]):
                 raise HTTPException(409, "รหัสนี้ถูกใช้อยู่แล้ว เลือกรหัสอื่น")
             salt = _secrets.token_bytes(16)
-            sets += ["salt = %s", "hash = %s"]; args += [salt, wl_hash(code, salt)]
+            sets += ["salt = %s", "hash = %s", "sealed = %s"]
+            args += [salt, wl_hash(code, salt), _wl_seal_or_none(code)]
             kick = True
         if sets:
             cur.execute(f"UPDATE wl_codes SET {', '.join(sets)} WHERE id = %s", (*args, code_id))

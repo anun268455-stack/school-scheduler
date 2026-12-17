@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
-import { createCode, listCodes, listDepartments, updateCode } from "../api";
-import { buildCodeRows, codeLengthError, type CodeRow } from "../codes";
+import { useEffect, useState, type FormEvent } from "react";
+import { apiErrorText, createCode, listCodes, listDepartments, revealCode, updateCode } from "../api";
+import { buildCodeRows, codeLengthError, keyMissingNote, type CodeRow } from "../codes";
 import { useRegistryList, useSaving } from "../useRegistryList";
 import { inputClass, RegistryFrame, RowError } from "./registryParts";
 import { Button, Card, Chip, Notice, type Tone } from "../ui";
@@ -12,7 +12,10 @@ const STATUS_TONE: Record<keyof typeof STATUS_TEXT, Tone> = { unset: "warn", act
 const KICK_WARNING = "คนที่ใช้รหัสเดิมอยู่จะถูกให้ออกจากระบบทันที";
 
 // รหัสที่เพิ่งพิมพ์ — อยู่ใน state ของหน้านี้เท่านั้น หายเมื่อปิดกล่องหรือเปลี่ยนหน้า
-type Revealed = { name: string; code: string; stillDisabled: boolean };
+type Revealed = { name: string; code: string; stillDisabled: boolean; viewLater: boolean };
+
+// รหัสที่กด "ดูรหัส" ซ่อนเองหลังนาทีนี้ — กันเปิดค้างไว้ให้คนเดินผ่านเห็น
+const PEEK_SECONDS = 60;
 
 export default function CodesPage() {
   const codes = useRegistryList(listCodes);
@@ -23,6 +26,7 @@ export default function CodesPage() {
 
   const rows = buildCodeRows(depts.rows, codes.rows);
   const setCount = rows.filter((r) => r.status !== "unset").length;
+  const keyNote = keyMissingNote(rows);
 
   const act = (row: CodeRow, job: () => Promise<void>): Promise<boolean> => {
     setRowError(null);
@@ -52,7 +56,7 @@ export default function CodesPage() {
         await updateCode(row.codeId, { code });
       }
     });
-    if (ok) setRevealed({ name: row.name, code, stillDisabled: row.status === "disabled" });
+    if (ok) setRevealed({ name: row.name, code, stillDisabled: row.status === "disabled", viewLater: keyNote === null });
     return ok;
   };
 
@@ -75,9 +79,15 @@ export default function CodesPage() {
       }}
       top={revealed && <RevealBox revealed={revealed} onClose={() => setRevealed(null)} />}
     >
-      <Notice tone="mute" className="mb-4 text-[15px]">
-        ระบบไม่เก็บตัวรหัสไว้ให้ดูย้อนหลัง · ตั้งรหัสแล้วจะเห็นรหัสครั้งเดียว ต้องจดแล้วแจกให้หัวหน้ากลุ่มสาระทันที
-      </Notice>
+      {keyNote ? (
+        <Notice tone="warn" className="mb-4 text-[15px]">
+          {keyNote} · ระหว่างนี้ตั้งรหัสแล้วจะเห็นรหัสครั้งเดียว ต้องจดแล้วแจกให้หัวหน้ากลุ่มสาระทันที
+        </Notice>
+      ) : (
+        <Notice tone="mute" className="mb-4 text-[15px]">
+          กด ดูรหัส เพื่อดูรหัสที่ตั้งไว้ (รหัสจะซ่อนเองใน {PEEK_SECONDS} วินาที) · อย่าเปิดดูต่อหน้าคนอื่น และอย่าถ่ายภาพหน้าจอที่เห็นรหัส
+        </Notice>
+      )}
       <Card pad={false}>
         <ul className="divide-y divide-line2">
         {rows.map((r) => (
@@ -98,16 +108,18 @@ export default function CodesPage() {
   );
 }
 
+async function copyText(text: string): Promise<string> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return "คัดลอกแล้ว";
+  } catch {
+    return "คัดลอกให้ไม่ได้ ให้เลือกข้อความในกล่องแล้วคัดลอกเอง";
+  }
+}
+
 function RevealBox(props: { revealed: Revealed; onClose: () => void }) {
   const [copyNote, setCopyNote] = useState<string | null>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.revealed.code);
-      setCopyNote("คัดลอกแล้ว");
-    } catch {
-      setCopyNote("คัดลอกให้ไม่ได้ ให้เลือกข้อความในกล่องแล้วคัดลอกเอง");
-    }
-  };
+  const copy = async () => setCopyNote(await copyText(props.revealed.code));
   return (
     // คู่มือข้อ 5 เรียกว่า "กล่องสีเขียว" — คงสีเขียวไว้ให้หาเจอตามคู่มือ
     <section aria-label="รหัสที่เพิ่งตั้ง" className="mb-4 rounded-card border-2 border-ok bg-ok-soft p-4 sm:p-5">
@@ -124,7 +136,11 @@ function RevealBox(props: { revealed: Revealed; onClose: () => void }) {
         <Button variant="primary" onClick={props.onClose}>ปิดกล่องนี้</Button>
       </div>
       {copyNote && <p role="status" className="mt-2 text-sm text-ink">{copyNote}</p>}
-      <p className="mt-3 font-medium text-warn">ปิดหน้านี้แล้วจะดูย้อนไม่ได้ ให้จดหรือคัดลอกไว้ก่อน</p>
+      {props.revealed.viewLater ? (
+        <p className="mt-3 text-sm text-ink">ดูอีกครั้งภายหลังได้ด้วยปุ่ม "ดูรหัส" ของแถวนี้</p>
+      ) : (
+        <p className="mt-3 font-medium text-warn">ปิดหน้านี้แล้วจะดูย้อนไม่ได้ ให้จดหรือคัดลอกไว้ก่อน</p>
+      )}
       {props.revealed.stillDisabled && (
         <p className="mt-1 font-medium text-warn">รหัสนี้ยังปิดอยู่ ต้องกด "เปิด" ก่อนจึงจะใช้เข้าระบบได้</p>
       )}
@@ -143,6 +159,35 @@ function CodeRowView(props: {
   const r = props.row;
   const [mode, setMode] = useState<"idle" | "set" | "confirmDisable">("idle");
   const [draft, setDraft] = useState("");
+  const [peek, setPeek] = useState<string | null>(null);
+  const [peekBusy, setPeekBusy] = useState(false);
+  const [peekError, setPeekError] = useState<string | null>(null);
+  const [peekNote, setPeekNote] = useState<string | null>(null);
+
+  // ซ่อนเองหลัง PEEK_SECONDS · และซ่อนทันทีเมื่อรหัสของแถวเปลี่ยน (ตั้งใหม่/ปิด) — ค่าที่เห็นอยู่จะเก่า
+  useEffect(() => {
+    if (peek === null) return;
+    const t = window.setTimeout(() => setPeek(null), PEEK_SECONDS * 1000);
+    return () => window.clearTimeout(t);
+  }, [peek]);
+  useEffect(() => {
+    setPeek(null);
+    setPeekNote(null);
+  }, [r.codeId, r.status, r.viewable]);
+
+  const showCode = async () => {
+    if (r.codeId === null) return;
+    setPeekBusy(true);
+    setPeekError(null);
+    setPeekNote(null);
+    try {
+      setPeek(await revealCode(r.codeId));
+    } catch (err) {
+      setPeekError(apiErrorText(err));
+    } finally {
+      setPeekBusy(false);
+    }
+  };
 
   const close = () => {
     setMode("idle");
@@ -170,6 +215,11 @@ function CodeRowView(props: {
         <span className={`font-medium ${r.status === "disabled" ? "text-muted" : ""}`}>{r.name}</span>
         <Chip tone={STATUS_TONE[r.status]} dot={r.status === "active"}>{STATUS_TEXT[r.status]}</Chip>
         <span className="ml-auto flex items-center gap-2">
+          {mode === "idle" && hasRow && r.viewable && peek === null && (
+            <Button size="sm" onClick={() => void showCode()} disabled={props.disabled || peekBusy}>
+              {peekBusy ? "กำลังเปิด…" : "ดูรหัส"}
+            </Button>
+          )}
           {mode === "idle" && canSet && (
             <Button size="sm" onClick={() => setMode("set")} disabled={props.disabled}>
               {hasRow ? "ตั้งรหัสใหม่" : "ตั้งรหัส"}
@@ -187,6 +237,27 @@ function CodeRowView(props: {
           )}
         </span>
       </div>
+
+      {peek !== null && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-bg p-3">
+          <input
+            aria-label={`รหัสของ ${r.name}`}
+            readOnly
+            value={peek}
+            onFocus={(e) => e.currentTarget.select()}
+            className="input h-10 font-mono text-lg tracking-wide max-sm:w-full"
+          />
+          <Button size="sm" onClick={async () => setPeekNote(await copyText(peek))}>คัดลอก</Button>
+          <Button size="sm" onClick={() => { setPeek(null); setPeekNote(null); }}>ซ่อน</Button>
+          {peekNote && <span role="status" className="text-sm text-ink">{peekNote}</span>}
+        </div>
+      )}
+
+      {hasRow && r.viewReason === "not_sealed" && r.viewNote && (
+        <p className="mt-1 text-sm text-muted">{r.viewNote}</p>
+      )}
+
+      <RowError message={peekError} />
 
       {r.kind === "admin" && !hasRow && (
         <p className="mt-1 text-sm text-muted">ยังไม่มีรหัสผู้ดูแลระบบ ให้ตั้งจากหน้าล็อกอิน</p>
