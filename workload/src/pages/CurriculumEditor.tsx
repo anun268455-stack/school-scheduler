@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyEvent, type ReactNode } from "react";
 import {
   applyCode, buildCurriculumBody, buildLineBody, buildOptionBody, buildSetBody, codeMatch, curriculumChanges,
   departmentShow, KIND_TEXT, lineChanges, missingRooms, optionChanges, roomsByLevel, seedSummary, SET_KIND_TEXT,
@@ -6,6 +6,7 @@ import {
   type Curriculum, type CurriculumForm as CurriculumFormValue, type CurriculumLine, type CurriculumTerm,
   type LineForm, type LineKind, type OptionForm, type RefItem, type SeedResult, type SetForm as SetFormValue,
   type SetKind, type Term, type TermCurricula, type TermSet, type TermSetOption,
+  suggestSubjects,
 } from "../curriculum";
 import {
   createCurriculum, createLine, createOption, createTermSet, deleteCurriculum, deleteLine, deleteOption,
@@ -423,6 +424,84 @@ function DeptField(props: { id: string; value: number | null; onChange: (d: numb
   return <DepartmentSelect id={props.id} value={props.value} onChange={props.onChange} departments={props.kit.departments} disabled={props.disabled} />;
 }
 
+
+/**
+ * ช่องพิมพ์ที่มีรายการแนะนำวิชาจากทะเบียน (พิมพ์รหัสหรือชื่อบางส่วน) · ลูกศรขึ้นลงเลือก · Enter/คลิก = ใช้วิชานั้น · Esc ปิด
+ * ไม่เลือกจากรายการก็พิมพ์ต่อเองได้ตามเดิม (วิชาที่ยังไม่มีในทะเบียน)
+ */
+function SubjectSuggestInput(props: {
+  id: string;
+  value: string;
+  onChange: (text: string) => void;
+  onPick: (s: WlSubject) => void;
+  kit: Kit;
+  placeholder: string;
+  disabled: boolean;
+  className: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const listId = `${props.id}-list`;
+  const hits = open && props.kit.loaded.subjects ? suggestSubjects(props.value, props.kit.subjects) : [];
+  // พิมพ์ตรงรหัสของวิชาเดียวในรายการแล้ว = เลือกแล้ว ไม่ต้องแสดงรายการค้าง
+  const done = hits.length === 1 && String(hits[0].code ?? "").trim() === props.value.trim();
+  const show = hits.length > 0 && !done;
+  const pick = (sub: WlSubject) => {
+    props.onPick(sub);
+    setOpen(false);
+  };
+  const onKey = (e: ReactKeyEvent<HTMLInputElement>) => {
+    if (!show) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((a) => (a + 1) % hits.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => (a - 1 + hits.length) % hits.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      pick(hits[Math.min(active, hits.length - 1)]);
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    }
+  };
+  return (
+    <div className="relative">
+      <input id={props.id} value={props.value} autoComplete="off" role="combobox" aria-expanded={show} aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={show ? `${listId}-${Math.min(active, hits.length - 1)}` : undefined}
+        onChange={(e) => {
+          props.onChange(e.target.value);
+          setOpen(true);
+          setActive(0);
+        }}
+        onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey}
+        placeholder={props.placeholder} disabled={props.disabled} className={props.className} />
+      {show && (
+        <ul id={listId} role="listbox" data-testid="subject-suggest"
+          className="absolute left-0 z-20 mt-1 max-h-72 w-[26rem] max-w-[calc(100vw-2rem)] overflow-auto rounded-xl border border-line bg-surface py-1 shadow-card">
+          {hits.map((sub, i) => (
+            <li key={sub.id} id={`${listId}-${i}`} role="option" aria-selected={i === active}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => pick(sub)} onMouseEnter={() => setActive(i)}
+              className={`cursor-pointer px-3 py-1.5 text-[15px] ${i === active ? "bg-line2" : ""}`}>
+              <span className="font-semibold">{sub.code}</span> <span>{sub.name}</span>
+              {sub.department_id !== null && (
+                <span className="text-sm text-muted"> · {departmentShow(sub.department_id, props.kit.departments, props.kit.loaded.departments).text}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** เลือกวิชาจากรายการแนะนำ: ใส่รหัส ชื่อ และกลุ่มสาระของวิชานั้น */
+function pickSubject<F extends { code: string; name: string; department_id: number | null }>(form: F, sub: WlSubject, kit: Kit): F {
+  const code = String(sub.code ?? "");
+  return { ...applyCode(form, code, kit.subjects), code, name: sub.name, department_id: sub.department_id ?? form.department_id };
+}
+
 function LineFields(props: {
   value: LineForm;
   onChange: (v: LineForm) => void;
@@ -437,12 +516,14 @@ function LineFields(props: {
   return (
     <>
       <Field label="รหัสวิชา" htmlFor={`${id}-code`}>
-        <input id={`${id}-code`} value={v.code} onChange={(e) => props.onChange(applyCode(v, e.target.value, props.kit.subjects))}
-          placeholder="เช่น ท21102" disabled={props.disabled} className={`${inputClass} w-32`} />
+        <SubjectSuggestInput id={`${id}-code`} value={v.code} kit={props.kit}
+          onChange={(t) => props.onChange(applyCode(v, t, props.kit.subjects))} onPick={(sub) => props.onChange(pickSubject(v, sub, props.kit))}
+          placeholder="เช่น ท21102" disabled={props.disabled} className={`${inputClass} w-36`} />
       </Field>
       <Field label="ชื่อวิชา" htmlFor={`${id}-name`}>
-        <input id={`${id}-name`} value={v.name} onChange={(e) => set({ name: e.target.value })}
-          placeholder="เติมจากทะเบียนเมื่อพิมพ์รหัส" disabled={props.disabled} className={`${inputClass} w-64`} />
+        <SubjectSuggestInput id={`${id}-name`} value={v.name} kit={props.kit}
+          onChange={(t) => set({ name: t })} onPick={(sub) => props.onChange(pickSubject(v, sub, props.kit))}
+          placeholder="พิมพ์ชื่อวิชาเพื่อค้นหา" disabled={props.disabled} className={`${inputClass} w-64`} />
       </Field>
       <Field label="หน่วยกิต" htmlFor={`${id}-credits`}>
         <input id={`${id}-credits`} value={v.credits} onChange={(e) => set({ credits: e.target.value })}
@@ -689,12 +770,14 @@ function OptionFields(props: {
   return (
     <>
       <Field label="รหัสวิชา" htmlFor={`${id}-code`}>
-        <input id={`${id}-code`} value={v.code} onChange={(e) => props.onChange(applyCode(v, e.target.value, props.kit.subjects))}
-          placeholder="เช่น ง30201" disabled={props.disabled} className={`${inputClass} w-32`} />
+        <SubjectSuggestInput id={`${id}-code`} value={v.code} kit={props.kit}
+          onChange={(t) => props.onChange(applyCode(v, t, props.kit.subjects))} onPick={(sub) => props.onChange(pickSubject(v, sub, props.kit))}
+          placeholder="เช่น ท21102" disabled={props.disabled} className={`${inputClass} w-36`} />
       </Field>
       <Field label="ชื่อวิชา" htmlFor={`${id}-name`}>
-        <input id={`${id}-name`} value={v.name} onChange={(e) => props.onChange({ ...v, name: e.target.value })}
-          placeholder="เติมจากทะเบียนเมื่อพิมพ์รหัส" disabled={props.disabled} className={`${inputClass} w-64`} />
+        <SubjectSuggestInput id={`${id}-name`} value={v.name} kit={props.kit}
+          onChange={(t) => props.onChange({ ...v, name: t })} onPick={(sub) => props.onChange(pickSubject(v, sub, props.kit))}
+          placeholder="พิมพ์ชื่อวิชาเพื่อค้นหา" disabled={props.disabled} className={`${inputClass} w-64`} />
       </Field>
       <Field label="กลุ่มสาระ" htmlFor={`${id}-dept`}>
         <DeptField id={`${id}-dept`} value={v.department_id} onChange={(d) => props.onChange({ ...v, department_id: d })}

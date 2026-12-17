@@ -8,7 +8,7 @@
  */
 import {
   applyCode, buildCurriculumBody, buildLineBody, buildOptionBody, buildSetBody, classSort, codeMatch, curriculumChanges,
-  curriculumSummary, departmentName, departmentShow, filterCurricula, formatCredits, missingRooms, parseSeedResult, forceConflict, groupCurricula, guessTerm, KIND_TEXT, levelOf, lineChanges,
+  curriculumSummary, departmentName, departmentShow, filterCurricula, formatCredits, suggestSubjects, missingRooms, parseSeedResult, forceConflict, groupCurricula, guessTerm, KIND_TEXT, levelOf, lineChanges,
   logLine, logParts, nextTerm, optionChanges, parseTerm, roomRange, roomsByLevel, searchSubjects, seedSummary,
   setChanges, SET_KIND_TEXT, subjectsWithCode, takenRooms, termChoices, termLabel, thaiDateTime,
   type Curriculum, type CurriculumLine, type LineForm, type SeedResult, type TermSet,
@@ -467,6 +467,21 @@ test("ค้นหาหลักสูตร: ชื่อ ระดับ ห�
 
 test("หน่วยกิตมีจุดทศนิยมเสมอ", () => {
   eq([1, 1.5, 0.5, 0, 13.5, 0.25, 16].map(formatCredits), ["1.0", "1.5", "0.5", "0.0", "13.5", "0.25", "16.0"]);
+});
+
+test("แนะนำวิชาจากที่พิมพ์: รหัสขึ้นต้นมาก่อน · ค้นชื่อได้ · ข้ามวิชาปิดใช้ · จำกัดจำนวน", () => {
+  const sub = (id: number, code: string, name: string, active = true) => ({ id, code, name, department_id: 1, active });
+  const list = [
+    sub(1, "ท31102", "ภาษาไทยพื้นฐาน 2"), sub(2, "ท32101", "ภาษาไทยพื้นฐาน 3"), sub(3, "ค31102", "คณิตศาสตร์พื้นฐาน 2"),
+    sub(4, "ท30201", "หลักภาษาไทย", false), sub(5, "อ31102", "ภาษาอังกฤษ ท31"),
+  ];
+  const codes = (q: string, n?: number) => suggestSubjects(q, list, n).map((s) => s.code);
+  eq(codes("ท31"), ["ท31102", "อ31102"]);
+  eq(codes("ภาษาไทย"), ["ท31102", "ท32101"]);
+  eq(codes("พื้นฐาน 2"), ["ค31102", "ท31102"]);
+  eq(codes("31102"), ["ค31102", "ท31102", "อ31102"]);
+  eq(codes("ท", 1), ["ท31102"]);
+  eq(codes("  "), []);
 });
 
 if (fails.length) {

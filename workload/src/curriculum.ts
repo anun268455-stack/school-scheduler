@@ -440,6 +440,33 @@ export function subjectsWithCode<S extends RegistrySubject>(code: string, subjec
   return subjects.filter((s) => String(s.code ?? "").trim() === key);
 }
 
+/**
+ * วิชาในทะเบียนที่ตรงกับคำที่พิมพ์ (ช่องรหัสหรือช่องชื่อ) — สำหรับรายการแนะนำใต้ช่อง
+ * เรียง: รหัสขึ้นต้นด้วยคำ → รหัสมีคำ → ชื่อขึ้นต้นด้วยคำ → ชื่อมีคำ · ไม่สนช่องว่าง/ตัวพิมพ์ · ข้ามวิชาที่ปิดใช้ · หลายคำ = ต้องตรงทุกคำ
+ */
+export function suggestSubjects<S extends RegistrySubject & { active?: boolean }>(
+  query: string,
+  subjects: readonly S[],
+  limit = 8,
+): S[] {
+  const norm = (v: string) => v.toLowerCase().replace(/\s+/g, "");
+  const words = query.trim().split(/\s+/).map(norm).filter(Boolean);
+  if (words.length === 0) return [];
+  const q = words.join("");
+  const scored: { s: S; rank: number }[] = [];
+  for (const s of subjects) {
+    if (s.active === false) continue;
+    const code = norm(String(s.code ?? ""));
+    const name = norm(s.name);
+    // ทั้งคำที่พิมพ์ (ตัดช่องว่าง) อยู่ในรหัสหรือชื่อ · หรือทุกคำอยู่ในชื่อ/เป็นต้นรหัส ("ไทย 3" ไม่ไปตรงเลข 3 กลางรหัสวิชาอื่น)
+    if (!(code.includes(q) || name.includes(q) || words.every((w) => name.includes(w) || code.startsWith(w)))) continue;
+    const rank = code.startsWith(q) ? 0 : code.includes(q) ? 1 : name.startsWith(q) ? 2 : 3;
+    scored.push({ s, rank });
+  }
+  scored.sort((a, b) => a.rank - b.rank || cmp(String(a.s.code ?? ""), String(b.s.code ?? "")) || a.s.id - b.s.id);
+  return scored.slice(0, limit).map((x) => x.s);
+}
+
 export type CodeMatch =
   | { kind: "blank" }
   | { kind: "unloaded" }
