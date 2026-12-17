@@ -2,7 +2,7 @@ import { CurriculumImport } from "./CurriculumImport";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { apiErrorText, listDepartments, listSubjects } from "../api";
 import {
-  curriculumSummary, departmentShow, formatNumber, groupCurricula, guessTerm, KIND_TEXT, logParts, nextTerm,
+  curriculumSummary, departmentShow, filterCurricula, formatNumber, groupCurricula, guessTerm, KIND_TEXT, logParts, nextTerm,
   parseTerm, roomRange, searchSubjects, SET_KIND_TEXT, termChoices, termLabel,
   type Curriculum, type CurriculumLine, type LogEntry, type RefItem, type SeedResult, type SubjectHit, type Term,
   type TermSet, type TermSetOption,
@@ -551,44 +551,147 @@ function credits(n: number): string {
   return n.toLocaleString("th-TH", { maximumFractionDigits: 2 });
 }
 
+type ListView = "cards" | "table";
+const VIEW_KEY = "wl.curriculum.view";
+
+function readView(): ListView {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "table" ? "table" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+
+function roomsText(c: Curriculum): string {
+  return c.group_ids.length === 0 ? "ยังไม่มีห้อง" : `${curriculumSummary(c).groups} (${formatNumber(c.group_ids.length)} ห้อง)`;
+}
+
 function CurriculumGrid(props: { curricula: Curriculum[]; onOpen: (id: number) => void }) {
+  const [view, setViewState] = useState<ListView>(readView);
+  const [find, setFind] = useState("");
+  const [level, setLevel] = useState<string>("all");
+  const findId = useId();
   if (props.curricula.length === 0) {
     return <p className="text-muted">ภาคเรียนนี้ยังไม่มีหลักสูตร มีแต่ชุดคาบเสรี/กิจกรรม — ดูที่แท็บชุดคาบเสรี/กิจกรรม</p>;
   }
+  const setView = (v: ListView) => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* ไม่มีที่เก็บ = จำไม่ได้ ใช้ได้ปกติ */
+    }
+  };
+  const groups = groupCurricula(props.curricula);
+  const levels = groups.map((g) => g.level ?? "-");
+  const shown = groupCurricula(filterCurricula(props.curricula, find)).filter(
+    (g) => level === "all" || (g.level ?? "-") === level,
+  );
+  const count = shown.reduce((n, g) => n + g.curricula.length, 0);
   return (
     <div className="space-y-6">
-      {groupCurricula(props.curricula).map((g) => (
-        <section key={g.level ?? "-"} aria-label={g.level ?? "ไม่ระบุระดับชั้น"}>
-          <h3 className="mb-2 text-lg font-semibold">
-            {g.level ?? "ไม่ระบุระดับชั้น"} <span className="font-normal text-muted">· {formatNumber(g.curricula.length)} หลักสูตร</span>
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {g.curricula.map((c) => {
-              const s = curriculumSummary(c);
-              const noDept = c.lines.filter((ln) => ln.department_id === null).length;
-              return (
-                <Card as="article" key={c.id} className="flex flex-col" data-testid={`curriculum-${c.id}`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <h4 className="min-w-0 break-words text-lg font-semibold">{c.name}</h4>
-                    {noDept > 0 && <Chip tone="warn">ไม่ระบุกลุ่มสาระ {noDept}</Chip>}
-                  </div>
-                  <p className="text-[15px] text-muted">
-                    ห้อง {s.groups} ({formatNumber(c.group_ids.length)} ห้อง)
-                  </p>
-                  <p className="text-[15px]">
-                    {formatNumber(s.lines)} วิชา · รวม {formatNumber(s.weekly)} คาบ/สัปดาห์ · รวม {credits(s.credits)} หน่วยกิต
-                  </p>
-                  {c.note && <p className="mt-1 text-sm text-muted">หมายเหตุ: {c.note}</p>}
-                  <div className="mt-auto pt-3">
-                    <Button size="sm" onClick={() => props.onOpen(c.id)} aria-label={`เปิดดูหลักสูตร ${c.name}`}>เปิดดู</Button>
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-        </section>
-      ))}
+      <div className="flex flex-wrap items-end gap-3" data-testid="curriculum-toolbar">
+        <Field label="ค้นหาหลักสูตร (ชื่อ ระดับชั้น หรือห้อง)" htmlFor={findId}>
+          <input id={findId} type="search" value={find} onChange={(e) => setFind(e.target.value)}
+            placeholder="เช่น SMTP หรือ 5/3" className={`${inputClass} w-72`} />
+        </Field>
+        {levels.length > 1 && (
+          <Segmented
+            label="ระดับชั้น"
+            value={level}
+            onChange={setLevel}
+            options={[{ value: "all", label: "ทุกระดับ" }, ...levels.map((l) => ({ value: l, label: l === "-" ? "ไม่ระบุ" : l }))]}
+          />
+        )}
+        <Segmented
+          label="รูปแบบการดู"
+          className="sm:ml-auto"
+          value={view}
+          onChange={setView}
+          options={[{ value: "cards", label: "การ์ด" }, { value: "table", label: "ตาราง" }]}
+        />
+      </div>
+      {count === 0 ? (
+        <p className="text-muted">
+          ไม่พบหลักสูตรที่ตรงกับ “{find.trim()}”{level !== "all" ? ` ใน ${level}` : ""} ·{" "}
+          <button type="button" className="underline" onClick={() => { setFind(""); setLevel("all"); }}>ล้างการค้นหา</button>
+        </p>
+      ) : (
+        shown.map((g) => (
+          <section key={g.level ?? "-"} aria-label={g.level ?? "ไม่ระบุระดับชั้น"}>
+            <h3 className="mb-2 text-lg font-semibold">
+              {g.level ?? "ไม่ระบุระดับชั้น"} <span className="font-normal text-muted">· {formatNumber(g.curricula.length)} หลักสูตร</span>
+            </h3>
+            {view === "table" ? (
+              <CurriculumTable curricula={g.curricula} onOpen={props.onOpen} />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {g.curricula.map((c) => {
+                  const s = curriculumSummary(c);
+                  const noDept = c.lines.filter((ln) => ln.department_id === null).length;
+                  return (
+                    <Card as="article" key={c.id} className="flex flex-col" data-testid={`curriculum-${c.id}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <h4 className="min-w-0 break-words text-lg font-semibold">{c.name}</h4>
+                        {noDept > 0 && <Chip tone="warn">ไม่ระบุกลุ่มสาระ {noDept}</Chip>}
+                      </div>
+                      <p className="text-[15px] text-muted">ห้อง {roomsText(c)}</p>
+                      <p className="text-[15px]">
+                        {formatNumber(s.lines)} วิชา · รวม {formatNumber(s.weekly)} คาบ/สัปดาห์ · รวม {credits(s.credits)} หน่วยกิต
+                      </p>
+                      {c.note && <p className="mt-1 text-sm text-muted">หมายเหตุ: {c.note}</p>}
+                      <div className="mt-auto pt-3">
+                        <Button size="sm" onClick={() => props.onOpen(c.id)} aria-label={`เปิดดูหลักสูตร ${c.name}`}>เปิดดู</Button>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ))
+      )}
     </div>
+  );
+}
+
+/** มุมมองตาราง: หลักสูตรละแถว ดูได้ทีละมาก ๆ · จอแคบเลื่อนตารางซ้ายขวาได้ */
+function CurriculumTable(props: { curricula: Curriculum[]; onOpen: (id: number) => void }) {
+  return (
+    <Card pad={false} className="overflow-x-auto">
+      <table className="w-full min-w-[40rem] text-left text-[15px]">
+        <thead className="border-b border-line text-sm text-muted">
+          <tr>
+            <th className="px-4 py-2.5 font-medium">หลักสูตร</th>
+            <th className="px-3 py-2.5 font-medium">ห้อง</th>
+            <th className="px-3 py-2.5 text-right font-medium">วิชา</th>
+            <th className="px-3 py-2.5 text-right font-medium">คาบ/สัปดาห์</th>
+            <th className="px-3 py-2.5 text-right font-medium">หน่วยกิต</th>
+            <th className="px-4 py-2.5"><span className="sr-only">เปิดดู</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {props.curricula.map((c) => {
+            const s = curriculumSummary(c);
+            const noDept = c.lines.filter((ln) => ln.department_id === null).length;
+            return (
+              <tr key={c.id} className="border-b border-line last:border-0" data-testid={`curriculum-row-${c.id}`}>
+                <td className="px-4 py-2 font-semibold">
+                  {c.name} {noDept > 0 && <Chip tone="warn">ไม่ระบุกลุ่มสาระ {noDept}</Chip>}
+                </td>
+                <td className={`px-3 py-2 ${c.group_ids.length === 0 ? "text-muted" : ""}`}>{roomsText(c)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{formatNumber(s.lines)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{formatNumber(s.weekly)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{credits(s.credits)}</td>
+                <td className="px-4 py-2 text-right">
+                  <Button size="sm" onClick={() => props.onOpen(c.id)} aria-label={`เปิดดูหลักสูตร ${c.name}`}>เปิดดู</Button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </Card>
   );
 }
 
