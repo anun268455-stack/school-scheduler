@@ -573,6 +573,26 @@ export function checkCloseLabel(typed: string, label: string): string | null {
 }
 
 /** หมายเหตุตีกลับห้ามว่าง — เป็นสิ่งเดียวที่บอกหัวหน้าว่าต้องแก้อะไร (เซิร์ฟเวอร์ตอบ 400 เหมือนกัน) */
+/** พิมพ์ชื่อรอบให้ตรงก่อนลบรอบเก่า (เซิร์ฟเวอร์ตอบ 400 เหมือนกัน) */
+export function checkDeleteLabel(typed: string, label: string): string | null {
+  return typed.trim() === label ? null : `พิมพ์ ${label} ให้ตรงเพื่อยืนยันการลบรอบ`;
+}
+
+/** ปุ่มของรอบเก่าแต่ละรอบ: เปิดกลับมาแก้ / ลบ — เฉพาะรอบที่ปิดแล้วและยังไม่เคยส่งเข้าโปรแกรมจัดตาราง
+ *  (รอบที่ส่งแล้วเซิร์ฟเวอร์ตอบ 409 ทุก route เขียน) · มีรอบอื่นที่ยังไม่ปิด = เปิดกลับไม่ได้ บอกเหตุแทน (ลบได้) */
+export function oldRoundActions(
+  round: Pick<Round, "id" | "status" | "exported_at">,
+  rounds: readonly Pick<Round, "id" | "label" | "status">[],
+): { show: boolean; reopenBlocker: string | null } {
+  if (round.status !== "closed" || round.exported_at) return { show: false, reopenBlocker: null };
+  const others = rounds.filter((r) => r.id !== round.id && r.status !== "closed").map((r) => r.label);
+  if (others.length === 0) return { show: true, reopenBlocker: null };
+  return {
+    show: true,
+    reopenBlocker: `มีรอบ ${others.join(", ")} ที่ยังไม่ปิดอยู่ — รอบที่ยังไม่ปิดมีได้ทีละรอบ ปิดหรือยกเลิกรอบนั้นก่อนจึงเปิดรอบนี้กลับมาแก้ได้`,
+  };
+}
+
 export function checkReturnNote(note: string): string | null {
   return note.trim() ? null : "เขียนหมายเหตุบอกกลุ่มสาระว่าต้องแก้อะไร (ห้ามว่าง)";
 }

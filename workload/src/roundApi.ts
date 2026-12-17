@@ -68,6 +68,17 @@ export async function amendRound(roundId: number): Promise<RoundDetail> {
   return check(isRoundDetail, (await http.post(`${base(roundId)}/amend`)).data, "round amend");
 }
 
+/** POST /rounds/{id}/reopen — รอบที่ปิดแล้วและยังไม่ส่งเข้าตาราง → เปิดให้กรอกอีกครั้ง (ครูที่ลงไว้อยู่ครบ) · 409 ไทย: ส่งแล้ว ·
+ *  ยังไม่ปิด · มีรอบอื่นที่ยังไม่ปิด */
+export async function reopenRound(roundId: number): Promise<RoundDetail> {
+  return check(isRoundDetail, (await http.post(`${base(roundId)}/reopen`)).data, "round reopen");
+}
+
+/** POST /rounds/{id}/delete — ลบรอบที่ปิดแล้วและยังไม่ส่งเข้าตาราง (แถวของรอบหายทั้งหมด หลักสูตรไม่หาย) · ต้องพิมพ์ชื่อรอบให้ตรง (400) */
+export async function deleteRound(roundId: number, confirmLabel: string): Promise<void> {
+  checkDone((await http.post(`${base(roundId)}/delete`, { confirm_label: confirmLabel })).data, "round delete");
+}
+
 /** GET /rounds/{id}/plan-updates — ประวัติการอัปเดตแผนกลางเทอมของรอบ ใหม่ก่อน (admin) · ไม่เคยอัปเดต = [] */
 export async function listPlanUpdates(roundId: number): Promise<PlanUpdate[]> {
   return checkList(isPlanUpdate, (await http.get(`${base(roundId)}/plan-updates`)).data, "plan updates");

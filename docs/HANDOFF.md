@@ -208,6 +208,10 @@ admin ใช้อย่างไร (ย่อจากคู่มือข้
 
 ---
 
+### รอบเก่า: เปิดกลับมาแก้ / ลบ (17 ธ.ค. 2569)
+- route `POST /api/workload/rounds/{id}/reopen` และ `/delete` (admin) · เฉพาะรอบที่ปิดแล้วและยังไม่ส่งเข้าตาราง (`_wl_round_for_update` กันรอบที่ส่งแล้ว 409) · reopen ชนรอบอื่นที่ยังไม่ปิด 409 · delete ต้องส่ง `confirm_label` ตรงชื่อรอบ ลบ wl_rows/wl_option_teachers/wl_dept_status แล้ว wl_rounds (หลักสูตรไม่แตะ) · ทดสอบ `tests/py/wlroundreopen.py` และอยู่ใน `_route_calls` ของ wlexportunlock
+- ฝั่งเว็บ `oldRoundActions` / `checkDeleteLabel` (round.ts) · `ReopenRoundBox` / `DeleteRoundBox` ใน RoundsPage
+
 ## ยังไม่เคยลองกับของจริง (เข้าฐานข้อมูลและ Render ของผู้ใช้ไม่ได้)
 
 ทุกอย่างลองแล้วกับเซิร์ฟเวอร์จริง (FastAPI + PostgreSQL 16) และเบราว์เซอร์จริง (Chromium) **ในเครื่องพัฒนา** ด้วยข้อมูลตั้งต้นที่มากับโค้ด ยังไม่เคย

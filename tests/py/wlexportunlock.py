@@ -573,6 +573,8 @@ def _route_calls(db, ns):
         "wl_rounds_cancel": (ADMIN, lambda: mock_api.wl_rounds_cancel(rid, REQ)),
         "wl_rounds_open": (ADMIN, lambda: mock_api.wl_rounds_open(rid, REQ)),
         "wl_rounds_close": (ADMIN, lambda: mock_api.wl_rounds_close(rid, REQ, {"confirm_label": "2/2569"})),
+        "wl_rounds_reopen": (ADMIN, lambda: mock_api.wl_rounds_reopen(rid, REQ)),
+        "wl_rounds_delete": (ADMIN, lambda: mock_api.wl_rounds_delete(rid, REQ, {"confirm_label": "2/2569"})),
         "wl_rows_bulk": (ADMIN, lambda: mock_api.wl_rows_bulk(REQ, {"ids": [row["id"]], "set": {"confirmed": True}})),
         "wl_rows_update": (HEAD, lambda: mock_api.wl_rows_update(row["id"], REQ, {"note": "x"})),
         "wl_option_teachers_add": (ADMIN, lambda: mock_api.wl_option_teachers_add(

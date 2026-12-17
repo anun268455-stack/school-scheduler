@@ -4,11 +4,13 @@ import { apiErrorText, listDepartments } from "../api";
 import { guessTerm, thaiDateTime, type CurriculumTerm } from "../curriculum";
 import { listTerms } from "../curriculumApi";
 import {
-  AMEND_FINISH_TEXT, amendAction, amendBoxAfter, amendNotes, checkCloseLabel, checkRoundForm, closedRounds, currentRound,
+  AMEND_FINISH_TEXT, amendAction, amendBoxAfter, amendNotes, checkCloseLabel, checkDeleteLabel, oldRoundActions, checkRoundForm, closedRounds, currentRound,
   defaultOpenTerm, openBlocker, previewLines, previewWarnings, roundActions, roundLabel, stillClosed, amendIdAfterReload, closeRoundNote, termReadiness,
   type Round, type RoundPreview, type Term,
 } from "../round";
-import { amendRound, cancelRound, closeRound, createRound, listRounds, openRound, previewRound } from "../roundApi";
+import {
+  amendRound, cancelRound, closeRound, createRound, deleteRound, listRounds, openRound, previewRound, reopenRound,
+} from "../roundApi";
 import { Button, Card, Notice } from "../ui";
 import { useRegistryList } from "../useRegistryList";
 import { Field, inputClass } from "./registryParts";
@@ -117,6 +119,8 @@ export default function RoundsPage(props: {
   }, [flash]);
   const [closingId, setClosingId] = useState<number | null>(null);
   const [amendingId, setAmendingId] = useState<number | null>(null);
+  // รอบเก่าที่กำลังยืนยันเปิดกลับมาแก้/ลบ (ทีละรอบ)
+  const [oldBox, setOldBox] = useState<{ id: number; kind: "reopen" | "delete" } | null>(null);
   // กล่องยืนยันบอกว่าเปิดให้แก้สำเร็จแล้ว (ref ไม่ใช่ state: ไม่ต้องวาดใหม่ แค่ให้ effect ข้างล่างอ่านตอนรายการรอบมาถึง)
   const amendSent = useRef(false);
   // รายการรอบใหม่มาถึง: รอบที่เปิดดู/กำลังยืนยันเปิดให้แก้ไม่ได้ปิดอยู่แล้ว (เช่นเพิ่งเปิดให้แก้ → เป็นรอบปัจจุบัน) → ล้าง
@@ -125,6 +129,9 @@ export default function RoundsPage(props: {
     const list = rounds.list;
     if (!list) return;
     setViewId((v) => stillClosed(list, v));
+    setOldBox((b) => (b && list.some((r) => r.id === b.id && r.status === "closed") ? b : null));
+    // กล่องปิดรอบค้าง id ของรอบที่ปิดไปแล้ว — เปิดรอบนั้นกลับมาแก้ภายหลังจะเด้งกล่องยืนยันปิดขึ้นเองถ้าไม่ล้าง
+    setClosingId((c) => (c !== null && list.some((r) => r.id === c && r.status !== "closed") ? c : null));
     // สำเร็จแล้วล้างเสมอ — แท็บอื่นอาจปิดรอบระหว่างโหลด รอบกลับเป็นปิดแล้วกล่องจะค้างปุ่มเทา (amendIdAfterReload)
     const sent = amendSent.current;
     amendSent.current = false;
@@ -233,7 +240,7 @@ export default function RoundsPage(props: {
 
       {old.length > 0 && (
         <section aria-label="รอบเก่า" className="mt-10">
-          <h3 className="mb-3 text-lg font-semibold">รอบเก่า (ปิดแล้ว · เปิดดูได้อ่านอย่างเดียว)</h3>
+          <h3 className="mb-3 text-lg font-semibold">รอบเก่า (ปิดแล้ว · เปิดดูได้ · รอบที่ยังไม่ส่งเข้าตารางสอนเปิดกลับมาแก้หรือลบได้)</h3>
           <Card pad={false}>
             <ul className="divide-y divide-line2">
               {old.map((r) => (
@@ -246,10 +253,30 @@ export default function RoundsPage(props: {
                     </span>
                     {r.exported_at && <div className="mt-1"><ExportChip round={r} /></div>}
                   </div>
-                  {viewing?.id === r.id ? (
-                    <span className="text-sm text-muted">กำลังเปิดดูอยู่</span>
-                  ) : (
-                    <Button size="sm" onClick={() => setViewId(r.id)} aria-label={`เปิดดูรอบ ${r.label}`}>เปิดดู</Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {viewing?.id === r.id ? (
+                      <span className="text-sm text-muted">กำลังเปิดดูอยู่</span>
+                    ) : (
+                      <Button size="sm" onClick={() => setViewId(r.id)} aria-label={`เปิดดูรอบ ${r.label}`}>เปิดดู</Button>
+                    )}
+                    {oldRoundActions(r, list).show && (
+                      <>
+                        <Button size="sm" onClick={() => setOldBox({ id: r.id, kind: "reopen" })} disabled={working}
+                          aria-label={`เปิดรอบ ${r.label} กลับมาแก้`} data-testid={`old-reopen-${r.id}`}>เปิดกลับมาแก้</Button>
+                        <Button size="sm" variant="danger" onClick={() => setOldBox({ id: r.id, kind: "delete" })} disabled={working}
+                          aria-label={`ลบรอบ ${r.label}`} data-testid={`old-delete-${r.id}`}>ลบรอบ</Button>
+                      </>
+                    )}
+                  </div>
+                  {oldBox?.id === r.id && (
+                    <div className="w-full">
+                      {oldBox.kind === "reopen" ? (
+                        <ReopenRoundBox round={r} blocker={oldRoundActions(r, list).reopenBlocker} working={working} run={run}
+                          onCancel={() => setOldBox(null)} />
+                      ) : (
+                        <DeleteRoundBox round={r} working={working} run={run} onCancel={() => setOldBox(null)} />
+                      )}
+                    </div>
                   )}
                 </li>
               ))}
@@ -305,6 +332,75 @@ function CloseRoundBox(props: { round: Round; working: boolean; run: Run; onCanc
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="danger" disabled={props.working}>
           {props.working ? "กำลังปิดรอบ..." : "ยืนยันปิดรอบ"}
+        </Button>
+        <Button onClick={props.onCancel} disabled={props.working}>ยกเลิก</Button>
+      </div>
+    </form>
+  );
+}
+
+// ---- รอบเก่าที่ยังไม่ส่งเข้าตาราง: เปิดกลับมาแก้ (ยืนยัน) / ลบ (พิมพ์ชื่อรอบ) ----
+
+function ReopenRoundBox(props: { round: Round; blocker: string | null; working: boolean; run: Run; onCancel: () => void }) {
+  const { round } = props;
+  const [error, setError] = useState<string | null>(null);
+  const go = () =>
+    void props.run(async () => {
+      await reopenRound(round.id);
+      return `เปิดรอบ ${round.label} กลับมาแก้แล้ว — หัวหน้ากลุ่มสาระแก้ครูที่ลงไว้ได้อีกครั้ง (ของเดิมอยู่ครบ) · แก้เสร็จแล้วกดปิดรอบอีกครั้ง`;
+    }, setError);
+  return (
+    <div data-testid="reopen-round" className="mt-2 max-w-xl space-y-3 rounded-card border border-line bg-surface p-4">
+      <p className="font-semibold">เปิดรอบ {round.label} กลับมาแก้?</p>
+      <p className="text-[15px] text-muted">
+        รอบจะกลับเป็น "เปิดให้กลุ่มสาระกรอก" ทุกกลุ่มสาระกลับเป็นกำลังกรอก ครูที่ลงไว้อยู่ครบ แก้เสร็จแล้วกดปิดรอบอีกครั้ง
+      </p>
+      {props.blocker && <Notice tone="warn">{props.blocker}</Notice>}
+      {error && <p role="alert" className="text-[15px] text-bad">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" onClick={go} disabled={props.working || props.blocker !== null}>
+          {props.working ? "กำลังเปิด..." : "ยืนยันเปิดกลับมาแก้"}
+        </Button>
+        <Button onClick={props.onCancel} disabled={props.working}>ยกเลิก</Button>
+      </div>
+    </div>
+  );
+}
+
+function DeleteRoundBox(props: { round: Round; working: boolean; run: Run; onCancel: () => void }) {
+  const { round } = props;
+  const id = useId();
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const problem = checkDeleteLabel(typed, round.label);
+    setError(problem);
+    if (problem) return;
+    await props.run(async () => {
+      await deleteRound(round.id, typed.trim());
+      return `ลบรอบ ${round.label} แล้ว — หลักสูตรของภาคเรียนนี้ยังอยู่ เปิดรอบใหม่ของภาคเรียนนี้ได้`;
+    }, setError);
+  };
+  return (
+    <form onSubmit={submit} aria-label={`ลบรอบ ${round.label}`} data-testid="delete-round"
+      className="mt-2 max-w-xl space-y-3 rounded-card border border-bad bg-surface p-4">
+      <p className="font-semibold">ลบรอบ {round.label}</p>
+      <p className="text-[15px] text-muted">
+        ครูที่ทุกกลุ่มสาระลงไว้ในรอบนี้ ({fmt(round.counts.rows)} แถว) จะหายทั้งหมดและกู้คืนไม่ได้ · หลักสูตรไม่หาย
+      </p>
+      <Field label={`พิมพ์ ${round.label} เพื่อยืนยัน`} htmlFor={id}>
+        <input id={id} className={inputClass} autoFocus autoComplete="off" value={typed}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            if (error) setError(null);
+          }}
+          aria-invalid={error ? true : undefined} />
+      </Field>
+      {error && <p role="alert" className="text-[15px] text-bad">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="danger" disabled={props.working}>
+          {props.working ? "กำลังลบ..." : "ยืนยันลบรอบ"}
         </Button>
         <Button onClick={props.onCancel} disabled={props.working}>ยกเลิก</Button>
       </div>

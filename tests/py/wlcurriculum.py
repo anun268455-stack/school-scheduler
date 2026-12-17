@@ -337,13 +337,15 @@ class FakeCur:
                 parts.append(sets[start:i])
                 start = i + 1
         for part in parts + [sets[start:]]:
-            mm = re.fullmatch(r"(\w+) = (%s::jsonb|%s|now\(\)|false|true|'[^']*'|coalesce\((\w+), now\(\)\))", part.strip())
+            mm = re.fullmatch(r"(\w+) = (%s::jsonb|%s|now\(\)|false|true|NULL|'[^']*'|coalesce\((\w+), now\(\)\))", part.strip())
             assert mm and mm.group(1) in self.db.schema[table]["cols"], part
             col, val = mm.group(1), mm.group(2)
             if val == "%s":
                 assign[col] = params.pop(0)
             elif val == "%s::jsonb":
                 assign[col] = json.loads(params.pop(0))
+            elif val == "NULL":
+                assign[col] = None
             elif val in ("false", "true"):
                 assign[col] = val == "true"
             elif val == "now()":
