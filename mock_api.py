@@ -16142,7 +16142,7 @@ def wl_curricula_seed(request: Request, body: Any = Body(None)) -> dict[str, Any
 # ทุกครั้งตอบตัวอย่างก่อน (confirm=false) · ปัญหาที่ต้องแก้ก่อน (problems) ทำให้กดยืนยันไม่ได้ · ข้อสังเกต (warnings) ไม่กัน
 # วิชาที่รหัสไม่มีในทะเบียน = สร้างวิชาใหม่ในทะเบียนของเว็บนี้ (ผู้ใช้ขอ) · ไม่แตะ SUBJECTS ของโปรแกรมจัดตาราง
 WL_IMPORT_FIELDS: frozenset[str] = frozenset(
-    {"year", "semester", "source", "plans", "from_year", "from_semester", "names", "with_rooms", "confirm"})
+    {"year", "semester", "source", "plans", "from_year", "from_semester", "names", "with_rooms", "confirm", "replace"})
 WL_IMPORT_MAX_PLANS: int = 200
 WL_IMPORT_MAX_LINES: int = 6000
 WL_IMPORT_SHOW: int = 40
@@ -16237,7 +16237,8 @@ def wl_import_build(plans_in: Any, *, group_names: dict[Any, str], departments: 
             problems.append(f"{where}: ชื่อซ้ำกับหลักสูตรอื่นในไฟล์ (ชื่อหลักสูตรต้องไม่ซ้ำกัน)")
         seen_names.add(name)
         if name in existing_names:
-            problems.append(f"{where}: ภาคเรียนนี้มีหลักสูตรชื่อนี้อยู่แล้ว — เปลี่ยนชื่อในไฟล์ หรือลบหลักสูตรเดิมในเว็บก่อน")
+            problems.append(f"{where}: ภาคเรียนนี้มีหลักสูตรชื่อนี้อยู่แล้ว — ติ๊ก 'วางทับหลักสูตรเดิมที่ชื่อซ้ำ' "
+                            "หรือเปลี่ยนชื่อในไฟล์")
         gids: list[int] = []
         if from_term:
             gids = [g for g in (p.get("group_ids") or []) if isinstance(g, int)]
@@ -16367,8 +16368,7 @@ def wl_curricula_import(request: Request, body: Any = Body(None)) -> dict[str, A
         rs = _wl_refuse_locked(cur, year, semester)
         names = _wl_group_names()
         current = wl_curriculum_view(cur, year, semester)
-        existing = {c["name"] for c in current["curricula"]}
-        taken = {g: c["name"] for c in current["curricula"] for g in c["group_ids"]}
+        replace = f.get("replace", False) is True
         if source == "file":
             plans_in, what = f.get("plans"), "จากไฟล์ Excel"
         else:
@@ -16388,14 +16388,37 @@ def wl_curricula_import(request: Request, body: Any = Body(None)) -> dict[str, A
                          "lines": [dict(ln) for ln in c["lines"]]}
                         for c in (src[n] for n in dict.fromkeys(want))]
             what = f"โดยดึงจากภาคเรียน {term_label(fy, fs)}" + ("" if with_rooms else " (ไม่เอาห้องมา)")
+        # วางทับ: หลักสูตรเดิมที่ชื่อตรงกับของที่นำเข้าถูกลบแล้วใส่ของใหม่แทน (ห้องของมันว่างให้ของใหม่ใช้)
+        incoming = {str(p.get("name") or "").strip() for p in plans_in if isinstance(p, dict)} \
+            if isinstance(plans_in, list) else set()
+        replaced = [c for c in current["curricula"] if c["name"] in incoming] if replace else []
+        gone = {c["name"] for c in replaced}
+        existing = {c["name"] for c in current["curricula"]} - gone
+        taken = {g: c["name"] for c in current["curricula"] if c["name"] not in gone for g in c["group_ids"]}
         built = wl_import_build(plans_in, group_names=names, departments=list(DEPARTMENTS),
                                 registry=_wl_registry_by_code(cur), existing_names=existing, taken_groups=taken,
                                 round_status=rs, from_term=source == "term")
         plan = built["plan"]
+        lost = 0
+        if replaced:
+            line_ids = {ln["id"] for c in replaced for ln in c["lines"]}
+            cur.execute("SELECT id, status FROM wl_rounds WHERE year = %s AND semester = %s", (year, semester))
+            for rid, st in cur.fetchall():
+                if st == "closed":
+                    continue
+                cur.execute("SELECT line_id FROM wl_rows WHERE round_id = %s AND teacher_id IS NOT NULL", (rid,))
+                lost += sum(1 for (lid,) in cur.fetchall() if lid in line_ids)
+            for c in replaced:
+                built["warnings"].insert(0, f"หลักสูตร {c['name']}: จะวางทับหลักสูตรเดิมชื่อนี้ ({len(c['lines']):,} รายวิชา) "
+                                            "— ของเดิมถูกลบแล้วใส่ของใหม่แทน")
+            if lost:
+                built["warnings"].insert(0, f"ครูที่ลงไว้ในรอบอัตรากำลังของหลักสูตรที่ถูกวางทับ {lost:,} แถวจะหาย "
+                                            "ต้องเลือกครูใหม่หลังนำเข้า")
         counts = {"curricula": len(plan["curricula"]), "lines": sum(len(c["lines"]) for c in plan["curricula"]),
                   "groups": sum(len(c["group_ids"]) for c in plan["curricula"]),
                   "new_subjects": len(built["new_subjects"])}
         preview = {"year": year, "semester": semester, "label": label, "source": source, "counts": counts,
+                   "replaced": len(replaced),
                    "summary": built["summary"], "new_subjects": built["new_subjects"][:WL_IMPORT_SHOW * 5],
                    "problems": built["problems"], "warnings": built["warnings"], "done": False}
         if not confirm:
@@ -16414,10 +16437,15 @@ def wl_curricula_import(request: Request, body: Any = Body(None)) -> dict[str, A
                     ln["subject_id"] = made[ln["code"]]
         taken_msg = (f"ภาคเรียน {label} เพิ่งมีหลักสูตรชื่อเดียวกันหรือห้องเดียวกันถูกเพิ่มเข้ามา "
                      "โหลดหน้าใหม่แล้วลองอีกครั้ง")
+        for c in replaced:
+            cur.execute("DELETE FROM wl_curricula WHERE id = %s", (c["id"],))
         _wl_unique_or_409(lambda: _wl_insert_plan(cur, year, semester, plan), taken_msg)
-        synced = _wl_after_curriculum_change(cur, year, semester, False)
+        # วางทับ = ผู้ใช้เห็นคำเตือนครูที่จะหายในตัวอย่างแล้ว จึงยอมให้แถวที่มีครูหาย
+        synced = _wl_after_curriculum_change(cur, year, semester, bool(replaced))
         detail = (f"นำเข้าหลักสูตรภาคเรียน {label} {what}: {counts['curricula']:,} หลักสูตร "
                   f"{counts['lines']:,} บรรทัด ห้องเรียน {counts['groups']:,} ห้อง")
+        if replaced:
+            detail += f" · วางทับหลักสูตรเดิม {len(replaced):,} หลักสูตร"
         if made:
             detail += f" · สร้างวิชาใหม่ในทะเบียน {len(made):,} วิชา"
         _wl_log(cur, year, semester, sess, f"import.{source}", detail + _wl_sync_note(synced))
@@ -16524,6 +16552,35 @@ def wl_curricula_delete(curriculum_id: int, request: Request, force: str | None 
                 f"ลบหลักสูตร {old['name']} ({n_lines:,} บรรทัด · {_wl_rooms_text(gids, _wl_group_names())})"
                 + _wl_sync_note(synced))
         return {"ok": True}
+
+
+WL_DELETE_MANY_FIELDS: frozenset[str] = frozenset({"year", "semester", "ids", "force"})
+
+
+@app.post("/api/workload/curricula/delete-many")
+def wl_curricula_delete_many(request: Request, body: Any = Body(None)) -> dict[str, Any]:
+    """ลบหลายหลักสูตรของภาคเรียนเดียวในธุรกรรมเดียว (ทั้งหมดหรือไม่ลบเลย) · ระหว่างรอบเปิดอาจต้องยืนยัน force เหมือนลบทีละหลักสูตร"""
+    with _wl_db() as cur:
+        sess = wl_require_admin(request, cur)
+        f = wl_clean_fields(body, WL_DELETE_MANY_FIELDS)
+        year, semester = _wl_term_args(f.get("year"), f.get("semester"))
+        fo = _wl_force(f, None)
+        ids = f.get("ids")
+        if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+            raise HTTPException(400, "เลือกหลักสูตรที่จะลบอย่างน้อยหนึ่งหลักสูตร")
+        ids = list(dict.fromkeys(ids))
+        _wl_refuse_locked(cur, year, semester)
+        olds = [_wl_get(cur, "wl_curricula", _WL_CURRICULUM_COLS, i, "ไม่พบหลักสูตรที่เลือก (อาจถูกลบไปแล้ว) โหลดหน้าใหม่")
+                for i in ids]
+        if any((o["year"], o["semester"]) != (year, semester) for o in olds):
+            raise HTTPException(400, f"หลักสูตรที่เลือกต้องเป็นของภาคเรียน {term_label(year, semester)} ทั้งหมด")
+        for o in olds:
+            cur.execute("DELETE FROM wl_curricula WHERE id = %s", (o["id"],))
+        synced = _wl_after_curriculum_change(cur, year, semester, fo)
+        names = ", ".join(o["name"] for o in olds[:10]) + (f" และอีก {len(olds) - 10:,} หลักสูตร" if len(olds) > 10 else "")
+        _wl_log(cur, year, semester, sess, "curriculum.delete",
+                f"ลบ {len(olds):,} หลักสูตร: {names}" + _wl_sync_note(synced))
+        return {"ok": True, "deleted": len(olds)}
 
 
 def _wl_curriculum_of_line(cur, line: dict[str, Any]) -> dict[str, Any]:

@@ -150,6 +150,11 @@ export async function deleteCurriculum(id: number, force = false): Promise<void>
   await http.delete(`/workload/curricula/${id}`, forceParams(force));
 }
 
+/** POST /curricula/delete-many — ลบหลายหลักสูตรของภาคเรียนเดียวในครั้งเดียว (ทั้งหมดหรือไม่ลบเลย) · รอบเปิดอยู่อาจได้ 409 ที่ต้องส่งซ้ำด้วย force */
+export async function deleteCurricula(year: number, semester: number, ids: number[], force = false): Promise<void> {
+  await http.post("/workload/curricula/delete-many", { year, semester, ids, force });
+}
+
 /** POST /curriculum-lines · รหัสที่ตรงทะเบียนผูกวิชาและเติมชื่อ/กลุ่มสาระที่ไม่ได้ส่ง */
 export async function createLine(body: LineBody & { curriculum_id: number }): Promise<CurriculumLine> {
   return checkLine((await http.post("/workload/curriculum-lines", body)).data);
@@ -221,7 +226,7 @@ export function saveSeedSummary(r: SeedResult | null): void {
 
 // ---- นำเข้าหลักสูตร (จากไฟล์ Excel หรือดึงบางหลักสูตรจากภาคเรียนอื่น) ----
 
-export type ImportBody = { year: number; semester: number; confirm: boolean } & (
+export type ImportBody = { year: number; semester: number; confirm: boolean; replace?: boolean } & (
   | { source: "file"; plans: import("./curriculumImport").ImportPlan[] }
   | { source: "term"; from_year: number; from_semester: number; names: string[]; with_rooms: boolean }
 );
@@ -233,6 +238,8 @@ export type ImportResult = {
   new_subjects: { code: string; name: string; department_id: number | null }[];
   problems: string[];
   warnings: string[];
+  /** จำนวนหลักสูตรเดิมที่ถูกวางทับ (ส่ง replace) */
+  replaced?: number;
   done: boolean;
 };
 

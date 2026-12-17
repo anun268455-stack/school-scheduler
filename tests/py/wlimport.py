@@ -109,6 +109,66 @@ def test_filling_round_needs_department_and_gets_rows():
     assert len(db.tables["wl_rows"]) == 6
 
 
+def test_replace_overwrites_same_name_curricula_and_frees_rooms():
+    db = _db()
+    _imp(db, [_plan()], confirm=True)
+    newer = _plan(rooms=("ม.1/7", "ม.1/8"), lines=[{"code": "ท21102", "name": "", "credits": 1, "weekly": 3,
+                                                   "kind": "พื้นฐาน", "department": "ภาษาไทย"}])
+    # ไม่ติ๊กวางทับ = ชื่อซ้ำและห้องซ้ำเป็นปัญหา
+    plain = _imp(db, [newer])
+    assert any("วางทับ" in p for p in plain["problems"]) and plain["replaced"] == 0
+    before = _state(db)
+    pre = _imp(db, [newer], replace=True)
+    assert _state(db) == before
+    assert pre["problems"] == [] and pre["replaced"] == 1 and any("วางทับ" in w for w in pre["warnings"])
+    out = _imp(db, [newer], confirm=True, replace=True)
+    assert out["done"] and out["replaced"] == 1
+    (c,) = _call(db, ADMIN, mock_api.wl_curricula_get, REQ, year=str(Y), semester=str(S))["curricula"]
+    assert [(ln["code"], ln["weekly"]) for ln in c["lines"]] == [("ท21102", 3)] and sorted(c["group_ids"]) == [7, 8]
+    # หลักสูตรที่ไม่อยู่ในไฟล์ไม่ถูกแตะ
+    _imp(db, [_plan(name="อื่น", rooms=("ม.1/9",))], confirm=True)
+    _imp(db, [newer], confirm=True, replace=True)
+    names = {x["name"] for x in _call(db, ADMIN, mock_api.wl_curricula_get, REQ, year=str(Y), semester=str(S))["curricula"]}
+    assert names == {"ม.1 ทั่วไป", "อื่น"}
+
+
+def test_replace_in_filling_round_warns_lost_teachers_then_rebuilds_rows():
+    db = _db()
+    db.add("wl_rounds", year=Y, semester=S, label="2/2569", status="filling")
+    _imp(db, [_plan()], confirm=True)
+    tid = db.add("wl_teachers", name="ครูทดสอบ")["id"]
+    db.tables["wl_rows"][0]["teacher_id"] = tid
+    pre = _imp(db, [_plan()], replace=True)
+    assert any("1 แถวจะหาย" in w for w in pre["warnings"]), pre["warnings"]
+    out = _imp(db, [_plan()], confirm=True, replace=True)
+    assert out["done"] and len(db.tables["wl_rows"]) == 6
+    assert all(r["teacher_id"] is None for r in db.tables["wl_rows"])
+
+
+def test_delete_many_curricula_at_once():
+    db = _db()
+    _imp(db, [_plan(), _plan(name="สอง", rooms=("ม.1/9",)), _plan(name="สาม", rooms=())], confirm=True)
+    cs = _call(db, ADMIN, mock_api.wl_curricula_get, REQ, year=str(Y), semester=str(S))["curricula"]
+    ids = {c["name"]: c["id"] for c in cs}
+    before = _state(db)
+    for bad in ({"year": Y, "semester": S, "ids": []}, {"year": Y, "semester": S, "ids": ["1"]},
+                {"year": Y, "semester": 1, "ids": [ids["สอง"]]}):
+        c, d = _code(lambda: _call(db, ADMIN, mock_api.wl_curricula_delete_many, REQ, bad))
+        assert c == 400 and _thai(d), (bad, c, d)
+    c, d = _code(lambda: _call(db, ADMIN, mock_api.wl_curricula_delete_many, REQ,
+                               {"year": Y, "semester": S, "ids": [ids["สอง"], 99999]}))
+    assert c == 404 and _thai(d)
+    c, d = _code(lambda: _call(db, HEAD, mock_api.wl_curricula_delete_many, REQ,
+                               {"year": Y, "semester": S, "ids": [ids["สอง"]]}))
+    assert c == 403
+    assert _state(db) == before
+    out = _call(db, ADMIN, mock_api.wl_curricula_delete_many, REQ,
+                {"year": Y, "semester": S, "ids": [ids["สอง"], ids["สาม"], ids["สอง"]]})
+    assert out == {"ok": True, "deleted": 2}
+    left = _call(db, ADMIN, mock_api.wl_curricula_get, REQ, year=str(Y), semester=str(S))["curricula"]
+    assert [c["name"] for c in left] == ["ม.1 ทั่วไป"]
+
+
 def test_head_cannot_import_and_bad_source_is_400():
     db = _db()
     assert _code(lambda: _imp(db, [_plan()], sess=HEAD))[0] == 403

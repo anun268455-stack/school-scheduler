@@ -65,6 +65,8 @@ export function CurriculumImport(props: { kit: Kit; onClose: () => void }) {
   const [listError, setListError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [withRooms, setWithRooms] = useState(true);
+  // วางทับ: หลักสูตรเดิมที่ชื่อตรงกับของที่นำเข้าถูกลบแล้วใส่ของใหม่แทน
+  const [replace, setReplace] = useState(false);
 
   useEffect(() => {
     if (mode !== "term" || !picked) return;
@@ -93,6 +95,7 @@ export function CurriculumImport(props: { kit: Kit; onClose: () => void }) {
     try {
       setPreview({ body, result: await importCurricula(body) });
     } catch (err) {
+      setPreview(null); // ตัวอย่างเก่าใช้ตัวเลือกเดิม — ห้ามค้างให้กดยืนยัน
       setError(apiErrorText(err));
     } finally {
       setWorking(false);
@@ -116,7 +119,7 @@ export function CurriculumImport(props: { kit: Kit; onClose: () => void }) {
       setFileProblems(["อ่านไฟล์นี้ไม่ได้ — ต้องเป็นไฟล์ Excel (.xlsx) ที่ใช้แบบฟอร์มของหน้านี้"]);
       return;
     }
-    await ask({ year: kit.term.year, semester: kit.term.semester, confirm: false, source: "file", plans });
+    await ask({ year: kit.term.year, semester: kit.term.semester, confirm: false, source: "file", plans, replace });
   };
 
   const confirm = async () => {
@@ -139,7 +142,7 @@ export function CurriculumImport(props: { kit: Kit; onClose: () => void }) {
         <div>
           <h3 className="text-lg font-semibold">นำเข้าหลักสูตรเข้าภาคเรียน {label}</h3>
           <p className="mt-1 text-sm text-muted">
-            เพิ่มหลักสูตรใหม่ต่อจากที่มีอยู่ — ไม่ลบหรือแก้หลักสูตรเดิม · เว็บแสดงตัวอย่างให้ตรวจก่อน แล้วจึงกดยืนยัน
+            เพิ่มหลักสูตรใหม่ต่อจากที่มีอยู่ (ติ๊กวางทับเมื่อต้องการแทนหลักสูตรเดิมที่ชื่อซ้ำ) · เว็บแสดงตัวอย่างให้ตรวจก่อน แล้วจึงกดยืนยัน
           </p>
         </div>
         <Button onClick={props.onClose} disabled={kit.busy}>ปิด</Button>
@@ -229,12 +232,30 @@ export function CurriculumImport(props: { kit: Kit; onClose: () => void }) {
             onClick={() => picked && void ask({
               year: kit.term.year, semester: kit.term.semester, confirm: false, source: "term",
               from_year: picked.year, from_semester: picked.semester, names: [...chosen], with_rooms: withRooms,
+              replace,
             })}>
             ดูตัวอย่าง
           </Button>
         </div>
       )}
 
+      <label className="mt-4 flex items-start gap-2">
+        <input type="checkbox" className="mt-1.5" checked={replace} disabled={busy} data-testid="import-replace"
+          onChange={(e) => {
+            const on = e.target.checked;
+            setReplace(on);
+            setDone(null);
+            // มีตัวอย่างอยู่แล้ว → ตรวจใหม่ด้วยตัวเลือกใหม่ (ไม่ต้องเลือกไฟล์ซ้ำ)
+            if (preview) void ask({ ...preview.body, replace: on });
+          }} />
+        <span>
+          วางทับหลักสูตรเดิมที่ชื่อซ้ำ
+          <span className="block text-sm text-muted">
+            หลักสูตรในเว็บที่ชื่อตรงกับในไฟล์จะถูกลบแล้วใส่ของใหม่แทน · หลักสูตรอื่นไม่ถูกแตะ ·
+            ถ้ารอบอัตรากำลังเปิดอยู่ ครูที่ลงไว้ในหลักสูตรที่ถูกวางทับจะหาย (ตัวอย่างบอกจำนวนก่อนยืนยัน)
+          </span>
+        </span>
+      </label>
       {working && <p role="status" className="mt-4 text-muted">กำลังตรวจ...</p>}
       {fileProblems.length > 0 && <ProblemList title="อ่านไฟล์ไม่ได้" items={fileProblems} />}
       {error && <Notice tone="bad" role="alert" className="mt-4">{error}</Notice>}
@@ -242,6 +263,7 @@ export function CurriculumImport(props: { kit: Kit; onClose: () => void }) {
       {done && (
         <Notice tone="ok" role="status" className="mt-4">
           นำเข้าแล้ว {done.counts.curricula} หลักสูตร {done.counts.lines} รายวิชา ห้องเรียน {done.counts.groups} ห้อง
+          {(done.replaced ?? 0) > 0 && ` (วางทับของเดิม ${done.replaced} หลักสูตร)`}
           {done.counts.new_subjects > 0 && ` · สร้างวิชาใหม่ในทะเบียน ${done.counts.new_subjects} วิชา`} — ตรวจและแก้ต่อได้ที่รายการหลักสูตรด้านล่าง
         </Notice>
       )}
@@ -300,7 +322,7 @@ function PreviewView(props: { result: ImportResult; busy: boolean; onConfirm: ()
       )}
       <div className="mt-4">
         <Button variant="primary" onClick={props.onConfirm} disabled={props.busy || blocked}>
-          ยืนยันนำเข้า {r.counts.curricula} หลักสูตร
+          ยืนยันนำเข้า {r.counts.curricula} หลักสูตร{(r.replaced ?? 0) > 0 && ` (วางทับ ${r.replaced})`}
         </Button>
         {blocked && <span className="ml-3 text-sm text-muted">แก้ไฟล์แล้วเลือกไฟล์ใหม่อีกครั้ง</span>}
       </div>
