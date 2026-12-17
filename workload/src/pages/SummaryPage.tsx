@@ -112,9 +112,11 @@ export default function SummaryPage(props: {
     () => (current && round && view === "subject" ? subjectSheet(current.items.rows, current.items.options, teacherName, round.semester) : null),
     [current, round, view, teacherName],
   );
+  // ครูของกลุ่มขึ้นในแบบครูผู้สอนทุกคนแม้ยังไม่ลงวิชา (หัวหน้า = กลุ่มตัวเอง · admin = กลุ่มที่เลือก หรือทุกกลุ่ม)
+  const roster: number | "all" | undefined = mode === "head" ? (props.deptId ?? undefined) : dept;
   const teacherBlocks = useMemo(
-    () => (current && view === "teacher" ? teacherSheet(current.items.rows, current.items.options, teachers.rows, current.loads) : null),
-    [current, view, teachers.rows],
+    () => (current && view === "teacher" ? teacherSheet(current.items.rows, current.items.options, teachers.rows, current.loads, roster) : null),
+    [current, view, teachers.rows, roster],
   );
   const pending = useMemo(() => (current ? pendingNote(current.items.rows, current.items.options) : null), [current]);
 
@@ -413,6 +415,14 @@ function TeacherSheetView(props: { blocks: TeacherBlock[] }) {
                     );
                   }),
                 )}
+                {b.subjects.length === 0 && (
+                  <tr className="font-semibold" data-testid="idle-teacher">
+                    <td className={`${TD} text-right tabular-nums`}>{b.no}</td>
+                    <td className={TD}>{b.name}</td>
+                    <td className={`${TD} font-normal text-muted`} colSpan={7}>ยังไม่มีวิชาที่สอนในกลุ่มนี้</td>
+                    <td className={`${TD} text-right tabular-nums`} data-testid="own-total">0</td>
+                  </tr>
+                )}
                 {b.otherTotal > 0 && (
                   <tr className="text-sm text-muted print:text-[8.5pt]">
                     <td className={TD} />
@@ -432,6 +442,7 @@ function TeacherSheetView(props: { blocks: TeacherBlock[] }) {
               <span className="min-w-0 break-words"><span className="tabular-nums text-muted">{b.no}.</span> {b.name}</span>
               <span className="shrink-0 tabular-nums">{formatNumber(b.ownTotal)} คาบ</span>
             </div>
+            {b.subjects.length === 0 && <p className="mt-1 text-sm text-muted">ยังไม่มีวิชาที่สอนในกลุ่มนี้</p>}
             <ul className="mt-2 divide-y divide-line2 text-[15px]">
               {b.subjects.map((s, si) => (
                 <li key={si} className={`px-1 py-1.5 ${s.lines.some((l) => l.pending) ? "bg-warn-faint" : ""}`}>

@@ -158,7 +158,7 @@ export type TeacherBlock = {
   subjects: TeacherSubject[];
 };
 
-type TeacherRef = Pick<WlTeacher, "id" | "name" | "department_id"> & { dept_order?: number | null };
+type TeacherRef = Pick<WlTeacher, "id" | "name" | "department_id"> & { dept_order?: number | null; active?: boolean };
 
 // เรียงชื่อแบบพจนานุกรมไทยเหมือนตัวเลือกครูของหน้ากรอก — เป็นแค่ลำดับบนกระดาษ
 const thaiOrder = new Intl.Collator("th").compare;
@@ -175,6 +175,9 @@ export function teacherSheet(
   options: readonly RoundOption[],
   teachers: readonly TeacherRef[],
   loads: readonly TeacherLoad[] | null,
+  /** ใส่ครูที่ยังปฏิบัติงานของกลุ่มนี้ (หรือทุกกลุ่ม = "all") ด้วยแม้ยังไม่มีวิชา — ยอด 0 คาบ หรือเฉพาะยอดที่สอนกลุ่มอื่น
+   *  ไม่ส่ง = เฉพาะครูที่มีรายการในชีต */
+  roster?: number | "all",
 ): TeacherBlock[] {
   const rowsOf = new Map<number, RoundRow[]>();
   for (const r of rows) {
@@ -200,7 +203,11 @@ export function teacherSheet(
 
   const reg = new Map(teachers.map((t) => [t.id, t]));
   const loadOf = new Map((loads ?? []).map((l) => [l.teacher_id, l]));
-  const ids = [...new Set([...rowsOf.keys(), ...setsOf.keys()])];
+  const idle =
+    roster === undefined
+      ? []
+      : teachers.filter((t) => t.active !== false && (roster === "all" || t.department_id === roster)).map((t) => t.id);
+  const ids = [...new Set([...rowsOf.keys(), ...setsOf.keys(), ...idle])];
   const who = (id: number) => {
     const t = reg.get(id);
     const l = loadOf.get(id);

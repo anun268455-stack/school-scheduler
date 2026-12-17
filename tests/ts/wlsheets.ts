@@ -61,7 +61,7 @@ const NAMES: Record<number, string> = {
   90: "นายสมชาย ใจดี", 91: "นายสมชาย ใจดี",
 };
 const nameOf = (id: number): string => NAMES[id] ?? `ครูรหัส ${id}`;
-type Reg = { id: number; name: string; department_id: number | null; dept_order: number | null };
+type Reg = { id: number; name: string; department_id: number | null; dept_order: number | null; active?: boolean };
 const REG: Reg[] = [
   { id: 71, name: NAMES[71], department_id: 5, dept_order: 15 },
   { id: 77, name: NAMES[77], department_id: 5, dept_order: 11 },
@@ -193,6 +193,20 @@ test("teacherSheet: ครูที่สอน ส32103 2 ห้อง แล�
     [["ส32103", 1, "1 พื้นฐาน", 4, 2], ["ส33102", 1, "1 พื้นฐาน", 14, 7]]);
   eq(t.subjects[1].lines.map((l) => l.room), ["ม.6/1", "ม.6/3", "ม.6/5", "ม.6/7", "ม.6/9", "ม.6/11", "ม.6/13"]);
   eq(t.subjects[1].lines.every((l) => l.weekly === 2), true);
+});
+
+test("teacherSheet roster: ครูทุกคนของกลุ่มขึ้นแม้ยังไม่ลงวิชา (0 คาบ) · ครูที่สอนแต่กลุ่มอื่นบอกยอดกลุ่มอื่น · ไม่ใช้งานแล้วไม่ขึ้น", () => {
+  const rows = frozen([...s32of71()]);
+  const reg = [...REG, { id: 999, name: "ครูเลิกใช้", department_id: 5, dept_order: 1, active: false }];
+  const plain = teacherSheet(rows, [], reg, null);
+  eq(plain.map((b) => b.teacherId), [71]);
+  const all = teacherSheet(rows, [], reg, [L(71, 4), L(77, 6)], 5);
+  eq(all.map((b) => b.teacherId), [77, 71, 90, 91]);
+  const t77 = all.find((b) => b.teacherId === 77)!;
+  eq([t77.subjects.length, t77.ownTotal, t77.otherTotal, t77.total], [0, 0, 6, 6]);
+  eq(all.find((b) => b.teacherId === 90)!.ownTotal, 0);
+  eq(all.map((b) => b.no), [1, 2, 3, 4]);
+  ok(teacherSheet([], [], reg, null, "all").length === REG.length, "ทุกกลุ่ม = ครูที่ใช้งานทุกคน");
 });
 
 test("teacherSheet: ตัวเลือกคาบเสรี 8 ห้อง 2 คาบ → จำนวนคาบ 2 ไม่คูณ 8 · สอนสองตัวเลือกในชุดเดียวกันหรือซ้ำในตัวเลือกเดียวก็ยังครั้งเดียว", () => {
